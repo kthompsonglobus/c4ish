@@ -47,7 +47,8 @@ c4ish schema model     # the JSON Schema of a model; `schema profile` for a prof
 c4ish --version        # tool version and the schema versions it reads
 pnpm c4ish validate examples/paged-reads/model.c4ish.json
 pnpm c4ish render examples/versioned-wiring/model.c4ish.json --view product --out product.svg --png
-pnpm render:examples   # every example view -> examples/*/<view>.svg (+ --png)
+pnpm c4ish render examples/versioned-wiring/model.c4ish.json --sequence write-pin --out seq-write-pin.svg
+pnpm render:examples   # every example view and sequence -> examples/*/<view>.svg, seq-<id>.svg (+ --png)
 pnpm c4ish render <model> --view engineering --out eng.svg --appendix   # + eng.svg.appendix.md (details, contracts, notes)
 pnpm c4ish tour <model> --png   # guided review tour -> <model dir>/tour/: NN-<step>.svg (+png), index.html, tour.md
 pnpm c4ish view <model> --tour  # local viewer with this model, in tour mode; live-reloads on save (--step id, --port n, --no-open)
@@ -66,6 +67,8 @@ pnpm check && pnpm test
 
 **Tours.** When the model has `tours`, a **▶ Tour** button appears. The step card replaces the notes column (step n / N, narration, the step's notes, Prev/Next, the step list), ←/→ step and Esc exits. The camera glides to the step and path connectors are numbered in order. Click around freely: the card offers **Back to this step**. Deep link: `?example=versioned-wiring#tour=review&step=write-path`. The same tour exports as static pages with `c4ish tour` (see `examples/*/tour/`).
 
+**Sequences & Flow.** Models can define top-level `sequences[]` linking steps to `relationships[]` (with `data` payloads, `return` arrows, `alt`/`opt`/`loop`/`par` blocks and inline notes). Sequence tabs appear beside structural view tabs in the toolbar (`?sequence=write-pin`), and **▶ Flow** (`?flow=write-pin`) animates any sequence over a C4 view—rolling component messages up to container frames when needed—alongside a synchronized docked or floating sequence pane with three modes: **`Focus`** (pinned headers, animated accordion columns, teleprompter scroll, live synced arrows), **`Feed`** (pinned 2-actor stage and indented call-stack stream) and **`Full`** (pan/zoom 2D sequence diagram). The bottom transport bar offers Prev/Play/Next (`Space`, `←`/`→`, `Esc`), an 8-speed menu (`0.2×`–`3×`), `ALT` branch switching and pan-only **`Follow`** (preserves your zoom). On desktop, both sidebars can be collapsed with their toolbar toggles or `[` / `]`.
+
 **On a phone.** Below 1000px wide the panels float over the diagram instead of sitting beside it: ☰ opens the title, review focus and key, and ⋯ holds the picker, **Only changes** and **Export SVG**. One finger pans; two pan and pinch-zoom. Wheel, trackpad, drag, the zoom buttons and **Fit** work as on a desktop. In a tour the step card is a sheet over the diagram (a card in the corner in landscape) with Prev and Next always in reach: tap its header to fold it to a bar, **Hide** to see the whole diagram, and the small step button to bring it back. Each step is framed in the part of the diagram the card leaves free, again after you turn the phone, unless you have panned or zoomed yourself.
 
 **Coverage.** Lint `tour-coverage` checks each tour on its own. Every new, modified or removed element, proposed-pattern element, risk note and divergence must be pointed at by some step through `focus`, `select`, a `path` (its connectors, their endpoints and the frames they enter) or a named note. Highlights by change state or pattern are fine for an overview step but don't count.
@@ -74,7 +77,7 @@ pnpm check && pnpm test
 
 PNGs are never committed. Use `--png` for local rasters.
 
-Library: `import { check, renderView, buildDiagram, buildLegend } from 'c4ish'`; Svelte components from `c4ish/viewer`. `check(modelJson, profileJson)` returns diagnostics plus the resolved model and profile. `renderView(model, profile, { view })` returns `{ svg, width, height, geometry }`. A model names its profile by relative path (`"profile": "../profile.c4ish.json"`); profiles can `"extends": "default"`.
+Library: `import { check, renderView, renderSequence, buildDiagram, buildSequenceDiagram, buildLegend } from 'c4ish'`; Svelte components from `c4ish/viewer`. `check(modelJson, profileJson)` returns diagnostics plus the resolved model and profile. `renderView(model, profile, { view })` returns `{ svg, width, height, geometry }`. A model names its profile by relative path (`"profile": "../profile.c4ish.json"`); profiles can `"extends": "default"`.
 
 ## Development
 Nix provides only the toolchain (Node 22, pnpm, Git); pnpm manages JS dependencies.

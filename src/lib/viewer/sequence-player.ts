@@ -5,10 +5,8 @@ import type {
 	Profile,
 	Relationship,
 	Sequence,
-	SequenceBlock,
 	SequenceItem,
-	SequenceMessage,
-	SequenceNote
+	SequenceMessage
 } from '../model/types.js';
 import {
 	isSequenceBlock,

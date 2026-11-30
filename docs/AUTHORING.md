@@ -241,6 +241,7 @@ c4ish code profile.c4ish.json      # do the patterns' reference implementations 
 - **An element kind states its `category`:** `container` (holds others), `code`, `data` or `product` (a product concept). Leave it out for a kind that is none of these, such as a person or an external system.
 - **A pattern can name its reference implementation** in `code`, as code references.
 - **`rules.missingPattern`** sets how a new or modified code or data element with neither a pattern nor `bespoke` is reported: `warning` (default), `error` or `off`.
+- **`rules.unlinkedSequenceMessage`** sets how a cross-element, non-return sequence message without a `relationship` link is reported: `warning` (default), `error` or `off`.
 
 ## Example
 

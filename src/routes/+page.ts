@@ -1,4 +1,4 @@
-import { check, renderView } from '../lib/index.js';
+import { check, renderSequence, renderView } from '../lib/index.js';
 import profile from '../../examples/profile.c4ish.json';
 import pagedReads from '../../examples/paged-reads/model.c4ish.json';
 import versionedWiring from '../../examples/versioned-wiring/model.c4ish.json';
@@ -22,6 +22,10 @@ export const load: PageLoad = async () => {
 		for (const v of res.model.views) {
 			const r = await renderView(res.model, res.profile, { view: v.id, idPrefix: `${ex.id}-${v.id}-` });
 			diagrams.push({ example: ex.id, view: v.id, title: v.title, svg: r.svg, diagnostics: res.diagnostics.map((d) => d.message) });
+		}
+		for (const seq of res.model.sequences ?? []) {
+			const r = renderSequence(res.model, res.profile, { sequence: seq.id, idPrefix: `${ex.id}-seq-${seq.id}-` });
+			diagrams.push({ example: ex.id, view: `seq-${seq.id}`, title: seq.title, svg: r.svg, diagnostics: [] });
 		}
 	}
 	return { diagrams };
