@@ -1,0 +1,307 @@
+<script lang="ts">
+	import type { SequenceDiagram } from '../render/sequence.js';
+	import { changeStyle } from '../render/node.js';
+
+	let {
+		diagram,
+		id,
+		onselect
+	}: {
+		diagram: SequenceDiagram;
+		id: string;
+		onselect: (id: string | undefined) => void;
+	} = $props();
+
+	const profile = $derived(diagram.profile);
+	const participant = $derived(diagram.participants.find((p) => p.id === id));
+	const msg = $derived(diagram.messages.find((m) => m.key === id));
+	const list = (x: string | string[] | undefined) => (x === undefined ? [] : Array.isArray(x) ? x : [x]);
+	const title = (eid: string) => diagram.elementsById.get(eid)?.title ?? eid;
+	const isUrl = (s: string) => /^https?:\/\//.test(s);
+	const changeLabel = (c: string | undefined) => {
+		const st = changeStyle(profile, c);
+		return Object.values(profile.changeStates).find((x) => x.style === st)?.label ?? st;
+	};
+	const patternInfo = (pid: string) => {
+		const p = diagram.patterns.get(pid);
+		const fam = p ? profile.patternFamilies[p.family] : undefined;
+		return {
+			id: pid,
+			label: p?.label ?? pid,
+			family: fam?.label,
+			colour: p?.colour ?? fam?.colour ?? '#64748b',
+			status: p?.status,
+			catalog: p?.catalog,
+			description: p?.description,
+			code: p?.code
+		};
+	};
+	const contract = $derived(
+		msg?.resolved.contract ? diagram.model.contracts?.find((c) => c.id === msg!.resolved.contract) : undefined
+	);
+</script>
+
+<aside class="panel">
+	<button class="close" onclick={() => onselect(undefined)} aria-label="Close">×</button>
+
+	{#if participant}
+		{@const e = participant.el}
+		<p class="kind">
+			{profile.elementKinds[e.kind]?.label ?? e.kind} ·
+			<span class="change {changeStyle(profile, e.change)}">{changeLabel(e.change)}</span>
+		</p>
+		<h2>{e.title}</h2>
+		{#if e.subtitle}<p class="sub">{e.subtitle}</p>{/if}
+
+		{#if e.pattern || e.pattern === null || e.bespoke !== undefined || e.patterns?.length}
+			<h3>Pattern</h3>
+			{#if e.pattern === null}<p class="muted"><em>Deliberately no pattern.</em></p>{/if}
+			{#if e.bespoke !== undefined}<p><span class="tag bespoke">bespoke</span> {e.bespoke}</p>{/if}
+			{#each [e.pattern, ...(e.patterns ?? [])].filter((p): p is string => !!p) as pid, i (pid)}
+				{@const p = patternInfo(pid)}
+				<div class="pattern" style:--c={p.colour}>
+					<strong>{p.label}</strong>
+					{#if i === 0 && e.patternFit === 'partial'}<span class="tag">partial fit</span>{/if}
+					{#if p.status === 'proposed'}<span class="tag proposed">proposed</span>{/if}
+					{#if i > 0}<span class="tag">tag</span>{/if}
+					<div class="muted small">{p.family ?? ''} · <code>{p.id}</code></div>
+					{#if p.description}<p class="small">{p.description}</p>{/if}
+					{#if p.catalog}
+						<div class="small">
+							Catalog: {#if isUrl(p.catalog)}<a href={p.catalog} target="_blank" rel="noreferrer">{p.catalog}</a>{:else}<code>{p.catalog}</code>{/if}
+						</div>
+					{/if}
+				</div>
+			{/each}
+		{/if}
+
+		{#if list(e.details).length}
+			<h3>Details</h3>
+			<ul>
+				{#each list(e.details) as d, i (i)}<li>{d}</li>{/each}
+			</ul>
+		{/if}
+
+		{#if e.fields?.length}
+			<h3>Fields</h3>
+			<table>
+				<tbody>
+					{#each e.fields as f (f.id)}
+						<tr class={changeStyle(profile, f.change)}>
+							<td>{f.title ?? f.id}</td>
+							<td class="muted">{f.type ?? ''}</td>
+						</tr>
+					{/each}
+				</tbody>
+			</table>
+		{/if}
+	{:else if msg}
+		{@const r = msg.resolved}
+		{@const enf = r.enforcement ? profile.enforcement[r.enforcement] : undefined}
+		{@const kind = r.kind ? profile.relationshipKinds[r.kind] : undefined}
+		<p class="kind">
+			Step {msg.stepIndex} · {msg.style === 'return' ? 'Return' : kind?.label ?? msg.style}
+			{#if r.change}
+				· <span class="change {changeStyle(profile, r.change)}">{changeLabel(r.change)}</span>
+			{/if}
+		</p>
+		<h2>{r.label || `${title(msg.from)} → ${title(msg.to)}`}</h2>
+		<p class="route">
+			<button class="link" onclick={() => onselect(msg.from)}>{title(msg.from)}</button>
+			{msg.style === 'return' ? '⇢' : '→'}
+			<button class="link" onclick={() => onselect(msg.to)}>{title(msg.to)}</button>
+		</p>
+
+		{#if r.data}
+			<h3>Data payload</h3>
+			<pre class="payload"><code>{r.data}</code></pre>
+		{/if}
+
+		{#if enf}
+			<h3>Enforcement</h3>
+			<p><span class="swatch" style:background={enf.colour}></span><strong>{enf.label}</strong></p>
+			{#if enf.description}<p class="small muted">{enf.description}</p>{/if}
+		{/if}
+
+		{#if msg.rel}
+			<h3>Linked relationship</h3>
+			<p class="small muted"><code>{msg.rel.id}</code> ({kind?.label ?? msg.rel.kind})</p>
+		{:else if msg.from !== msg.to && msg.style !== 'return'}
+			<p class="small muted">Unlinked sequence message (not bound to a model relationship).</p>
+		{/if}
+
+		{#if list(msg.message.details).length || list(msg.rel?.details).length}
+			<h3>Details</h3>
+			<ul>
+				{#each [...list(msg.message.details), ...list(msg.rel?.details)] as d, i (i)}<li>{d}</li>{/each}
+			</ul>
+		{/if}
+
+		{#if contract}
+			<h3>Contract {diagram.contractTags.get(contract.id) ?? ''} · {contract.title ?? contract.id}</h3>
+			<dl>
+				{#each Object.entries(contract.clauses) as [k, v] (k)}
+					<dt>{k}</dt>
+					<dd>{v}</dd>
+				{/each}
+			</dl>
+		{/if}
+
+		{#if msg.rel?.divergence}
+			<h3>Divergence</h3>
+			<p>
+				{typeof msg.rel.divergence === 'string'
+					? msg.rel.divergence
+					: `${msg.rel.divergence.id}${msg.rel.divergence.text ? ` — ${msg.rel.divergence.text}` : ''}`}
+			</p>
+		{/if}
+	{/if}
+</aside>
+
+<style>
+	.panel {
+		position: relative;
+		padding: 16px 18px 24px;
+		font-size: 13.5px;
+		line-height: 1.45;
+		color: #0f172a;
+	}
+	.close {
+		position: absolute;
+		right: 10px;
+		top: 8px;
+		border: 0;
+		background: none;
+		font-size: 22px;
+		cursor: pointer;
+		color: #64748b;
+		padding: var(--close-pad, 0px);
+		margin: calc(-1 * var(--close-pad, 0px));
+		touch-action: manipulation;
+	}
+	.kind {
+		margin: 0;
+		font-size: 11px;
+		letter-spacing: 0.06em;
+		text-transform: uppercase;
+		color: #64748b;
+		font-weight: 700;
+	}
+	h2 {
+		margin: 4px 0 4px;
+		font-size: 18px;
+	}
+	h3 {
+		margin: 16px 0 6px;
+		font-size: 11px;
+		letter-spacing: 0.08em;
+		text-transform: uppercase;
+		color: #475569;
+	}
+	.sub {
+		margin: 0;
+		color: #334155;
+	}
+	ul {
+		margin: 0;
+		padding-left: 18px;
+	}
+	li {
+		margin: 2px 0;
+	}
+	.muted {
+		color: #64748b;
+	}
+	.small {
+		font-size: 12px;
+	}
+	.payload {
+		margin: 0;
+		padding: 8px 10px;
+		background: #f1f5f9;
+		border: 1px solid #cbd5e1;
+		border-radius: 4px;
+		font-size: 12px;
+		overflow-x: auto;
+	}
+	.pattern {
+		border-left: 5px solid var(--c);
+		background: color-mix(in srgb, var(--c) 10%, white);
+		padding: 6px 10px;
+		margin-bottom: 6px;
+	}
+	.pattern p {
+		margin: 4px 0 0;
+	}
+	.tag {
+		display: inline-block;
+		margin-left: 6px;
+		font-size: 10.5px;
+		padding: 0 5px;
+		border: 1px solid #94a3b8;
+		border-radius: 3px;
+		color: #475569;
+	}
+	.tag.proposed {
+		border-style: dashed;
+	}
+	.tag.bespoke {
+		margin-left: 0;
+		border: 1px dashed #475569;
+		color: #0f172a;
+		font-weight: 700;
+	}
+	.change.reused {
+		color: #94a3b8;
+	}
+	.change.removed {
+		text-decoration: line-through;
+	}
+	.route {
+		margin: 6px 0 0;
+		font-size: 13px;
+	}
+	.link {
+		border: 0;
+		background: none;
+		padding: 0;
+		font: inherit;
+		color: #2563eb;
+		cursor: pointer;
+		text-decoration: underline;
+	}
+	.swatch {
+		display: inline-block;
+		width: 12px;
+		height: 12px;
+		border-radius: 2px;
+		margin-right: 6px;
+		vertical-align: -1px;
+	}
+	table {
+		width: 100%;
+		border-collapse: collapse;
+		font-size: 12.5px;
+	}
+	td {
+		padding: 3px 4px;
+		border-bottom: 1px solid #f1f5f9;
+	}
+	tr.removed td {
+		text-decoration: line-through;
+		color: #94a3b8;
+	}
+	dl {
+		margin: 0;
+	}
+	dt {
+		font-weight: 600;
+		font-size: 12px;
+		color: #334155;
+		margin-top: 6px;
+	}
+	dd {
+		margin: 2px 0 0;
+		color: #475569;
+	}
+</style>

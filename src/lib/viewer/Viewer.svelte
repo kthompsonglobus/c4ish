@@ -3,15 +3,31 @@
 	import { check } from '../api.js';
 	import { buildDiagram, type Diagram, type DiagramNote } from '../render/diagram.js';
 	import { renderView } from '../render/page.js';
+	import { buildSequenceDiagram, renderSequence, type SequenceDiagram } from '../render/sequence.js';
+	import { sequenceTargetView } from '../model/sequences.js';
 	import type { Model, Profile } from '../model/types.js';
 	import type { Diagnostic } from '../model/validate.js';
-	import DiagramCanvas from './DiagramCanvas.svelte';
+	import DiagramCanvas, { type FlowOverlay } from './DiagramCanvas.svelte';
+	import SequenceCanvas from './SequenceCanvas.svelte';
+	import SequencePanel from './SequencePanel.svelte';
+	import SequenceWindow, { type SequenceWindowMode } from './SequenceWindow.svelte';
+	import FlowPlayer from './FlowPlayer.svelte';
 	import LegendPanel from './LegendPanel.svelte';
 	import Panel from './Panel.svelte';
 	import TourCard from './TourCard.svelte';
 	import { stepScenarios } from '../model/tours.js';
 	import { stepBounds } from '../render/tour.js';
 	import { currentStep, explore, gotoStep, startTour, stepFilter, tourFromHash, tourHash, type TourState } from './tour.js';
+	import {
+		clampFrame,
+		compilePlayback,
+		flowSpotlight,
+		frameDurationMs,
+		initialFlowState,
+		nextSpeed,
+		visitedEdgeBadges,
+		type FlowState
+	} from './sequence-player.js';
 	import { classify, initialState, isHighlighted, itemKeys, toggleHighlight, type FilterState, type ViewerExample } from './state.js';
 
 	let { examples = [] }: { examples?: ViewerExample[] } = $props();
@@ -34,15 +50,28 @@
 	let reloading = false;
 	let exampleId = $state(first?.id ?? '');
 	let viewId: string | undefined = $state(params.get('view') ?? undefined);
+	/** Active sequence tab id; when set, the sequence diagram is shown instead of a C4 view. */
+	let sequenceId: string | undefined = $state(params.get('sequence') ?? undefined);
+	let pendingFlowId: string | undefined = params.get('flow') ?? undefined;
 	let diagram: Diagram | undefined = $state.raw();
+	let seqDiagram: SequenceDiagram | undefined = $state.raw();
 	let diagnostics: Diagnostic[] = $state([]);
 	let error = $state('');
 	let filter: FilterState = $state(initialState());
+	let seqHighlight: string[] = $state([]);
+	let seqSelected: string | undefined = $state();
 	let zoom = $state(1);
 	let canvas: DiagramCanvas | undefined = $state();
+	let seqCanvas: SequenceCanvas | undefined = $state();
 	let dragging = $state(false);
 	/** Guided tour (DECISIONS 24): the step drives the same filter state a reviewer reaches by hand. */
 	let tourState: TourState | undefined = $state();
+	/** C4 diagram flow animation state (mutually exclusive with tourState). */
+	let flowState: FlowState | undefined = $state();
+	let flowProgress = $state(1);
+	let flowSeqMode: 'closed' | SequenceWindowMode = $state('closed');
+	let flowHoveredParticipant: string | undefined = $state();
+	let lastFlowSig = '';
 	let hashPending = typeof location !== 'undefined' && location.hash.includes('tour=') || (typeof location !== 'undefined' && location.hash.includes('step='));
 
 	// The compact layout (DECISIONS 64): below this width there is no room beside the diagram for the
@@ -51,6 +80,8 @@
 	const compactQuery = typeof matchMedia === 'undefined' ? undefined : matchMedia(COMPACT);
 	let compact = $state(compactQuery?.matches ?? false);
 	let leftOpen = $state(false);
+	let leftCollapsed = $state(false);
+	let rightCollapsed = $state(false);
 	let menuOpen = $state(false);
 	/** The step card in the compact layout, which floats over the diagram. */
 	let card: 'open' | 'collapsed' | 'hidden' = $state('open');
@@ -73,10 +104,73 @@
 
 	const checked = $derived(modelJson ? check(modelJson, profileJson) : undefined);
 	const views = $derived(checked?.model?.views ?? []);
+	const sequences = $derived(checked?.model?.sequences ?? []);
 	const tours = $derived(checked?.model?.tours ?? []);
+	const activeSequence = $derived(sequenceId ? sequences.find((s) => s.id === sequenceId) : undefined);
 	const active = $derived(currentStep(tourState, tours));
+	const hasRightContent = $derived(
+		activeSequence && seqDiagram
+			? !!seqSelected
+			: (!!active && !!tourState) || (!!diagram && !!filter.selected) || !!diagram?.notes.length
+	);
+	const compiledFlow = $derived.by(() => {
+		const res = checked;
+		if (!flowState || !res?.model || !res.profile || !diagram) return undefined;
+		const seq = sequences.find((s) => s.id === flowState!.sequenceId);
+		if (!seq) return undefined;
+		return compilePlayback(res.model, res.profile, seq, diagram, flowState.branchChoices);
+	});
+	const flowSeqDiagram = $derived.by((): SequenceDiagram | undefined => {
+		const res = checked;
+		if (!flowState || !res?.model || !res.profile) return undefined;
+		try {
+			return buildSequenceDiagram(res.model, res.profile, { sequence: flowState.sequenceId, idPrefix: 'sq-win-' });
+		} catch {
+			return undefined;
+		}
+	});
+	const flowActiveKeys = $derived.by((): string[] => {
+		if (!flowState || !compiledFlow) return [];
+		const idx = clampFrame(flowState.frameIndex, compiledFlow.frames.length);
+		return compiledFlow.frames[idx]?.hops.map((h) => h.key) ?? [];
+	});
+	const resolveVisibleC4Id = (elId: string | undefined): string | undefined => {
+		if (!elId || !diagram) return undefined;
+		const vis = new Set<string>([...diagram.frames.map((f) => f.id), ...diagram.nodes.map((n) => n.id)]);
+		const byId = new Map((checked?.model?.elements ?? []).map((e) => [e.id, e]));
+		let cur: string | undefined = elId;
+		const seen = new Set<string>();
+		while (cur && !seen.has(cur)) {
+			if (vis.has(cur)) return cur;
+			seen.add(cur);
+			cur = byId.get(cur)?.parent;
+		}
+		return undefined;
+	};
+	const flowOverlay: FlowOverlay | undefined = $derived.by(() => {
+		if (!flowState || !compiledFlow) return undefined;
+		const idx = clampFrame(flowState.frameIndex, compiledFlow.frames.length);
+		const visited = new Set<string>();
+		for (let i = 0; i < idx; i++) {
+			for (const h of compiledFlow.frames[i]?.hops ?? []) {
+				if (h.edgeId) visited.add(h.edgeId);
+			}
+		}
+		const reducedMotion = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+		return {
+			activeFrame: compiledFlow.frames[idx],
+			visitedEdgeIds: [...visited],
+			visitedBadges: visitedEdgeBadges(compiledFlow, idx),
+			progress: flowProgress,
+			reducedMotion,
+			crossHighlightId: resolveVisibleC4Id(flowHoveredParticipant)
+		};
+	});
 	/** What the one sheet of the compact layout shows, if anything. */
 	const sheet = $derived.by(() => {
+		if (activeSequence && seqDiagram && seqSelected) return 'detail';
+		if (activeSequence) return 'none';
+		if (flowState) return 'none';
 		if (diagram && filter.selected && (picked || !tourState)) return 'detail';
 		if (active && tourState) return card;
 		if (diagram?.notes.length) return 'notes';
@@ -238,6 +332,104 @@
 		return () => window.removeEventListener('hashchange', onHash);
 	});
 
+	$effect(() => {
+		const res = checked;
+		if (!res?.model || !res.profile || !sequenceId) {
+			seqDiagram = undefined;
+			return;
+		}
+		if (!res.model.sequences?.some((s) => s.id === sequenceId)) {
+			sequenceId = undefined;
+			seqDiagram = undefined;
+			return;
+		}
+		try {
+			seqDiagram = buildSequenceDiagram(res.model, res.profile, { sequence: sequenceId, idPrefix: 'sq-' });
+			seqSelected = undefined;
+			seqHighlight = [];
+			readerMoved = false;
+			requestAnimationFrame(() => seqCanvas?.fit());
+		} catch (e: unknown) {
+			error = e instanceof Error ? e.message : String(e);
+		}
+	});
+
+	// Deep link ?flow=<id> starts flow playback once the model and diagram are ready
+	$effect(() => {
+		const m = checked?.model;
+		if (!m || !diagram || !pendingFlowId) return;
+		const fid = pendingFlowId;
+		pendingFlowId = undefined;
+		if (m.sequences?.some((s) => s.id === fid)) {
+			untrack(() => startFlow(fid));
+		}
+	});
+
+	// Flow animation loop: animates packet progress (0 -> 1) and auto-advances when playing
+	$effect(() => {
+		const fs = flowState;
+		const comp = compiledFlow;
+		if (!fs || !comp || !comp.frames.length) return;
+		const reduce = typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+		const dur = frameDurationMs(fs.speed);
+		const total = comp.frames.length;
+		const idx = clampFrame(fs.frameIndex, total);
+		let raf = 0;
+		const t0 = performance.now();
+		if (reduce) {
+			flowProgress = 1;
+			if (!fs.playing) return;
+			const timer = window.setTimeout(() => {
+				if (idx < total - 1) flowState = { ...fs, frameIndex: idx + 1 };
+				else flowState = { ...fs, playing: false };
+			}, dur);
+			return () => clearTimeout(timer);
+		}
+		const tickAnim = (now: number) => {
+			const elapsed = now - t0;
+			const flightDur = Math.max(350, dur * 0.72);
+			flowProgress = Math.min(1, elapsed / flightDur);
+			if (fs.playing && elapsed >= dur) {
+				if (idx < total - 1) {
+					flowState = { ...fs, frameIndex: idx + 1 };
+				} else {
+					flowState = { ...fs, playing: false };
+					flowProgress = 1;
+				}
+				return;
+			}
+			if (flowProgress < 1 || fs.playing) {
+				raf = requestAnimationFrame(tickAnim);
+			}
+		};
+		flowProgress = 0;
+		raf = requestAnimationFrame(tickAnim);
+		return () => cancelAnimationFrame(raf);
+	});
+
+	// Calmer camera follow for flow playback:
+	// 1. Frame the entire flow bounding box once when a flow begins on a view.
+	// 2. On subsequent steps, only glide if the active hop falls outside the visible viewport.
+	$effect(() => {
+		const fs = flowState;
+		const comp = compiledFlow;
+		const d = diagram;
+		if (!fs || !comp || !d || activeSequence) return;
+		const sig = `${fs.sequenceId}|${d.scene.view.id}`;
+		const f = comp.frames[clampFrame(fs.frameIndex, comp.frames.length)];
+		untrack(() => {
+			if (sig !== lastFlowSig) {
+				lastFlowSig = sig;
+				readerMoved = false;
+				canvas?.focusOn(comp.bounds ?? f?.bounds);
+				return;
+			}
+			if (fs.followCamera && !readerMoved && f?.bounds) {
+				canvas?.ensureVisible(f.bounds);
+			}
+		});
+	});
+
 	/**
 	 * Run once the layout has caught up with the state just set. In the compact layout the floating
 	 * card's height decides what a step has room to frame.
@@ -256,7 +448,75 @@
 	/** Fit the whole diagram into the part of the canvas that is visible. */
 	function fitView() {
 		readerMoved = false;
-		canvas?.fit();
+		if (activeSequence) seqCanvas?.fit();
+		else canvas?.fit();
+	}
+
+	/** Start or switch C4 flow animation (mutually exclusive with active tour). */
+	function startFlow(id: string) {
+		const m = checked?.model;
+		const seq = m?.sequences?.find((s) => s.id === id);
+		if (!m || !seq) return;
+		if (tourState) exitTour();
+		sequenceId = undefined;
+		lastFlowSig = '';
+		const target = sequenceTargetView(m, seq);
+		if (target && viewId !== target && diagram?.scene.view.id !== target) {
+			viewId = target;
+		}
+		flowState = { ...initialFlowState(id), playing: true };
+		flowProgress = 0;
+		if (!compact && flowSeqMode === 'closed') {
+			flowSeqMode = 'floating';
+		}
+	}
+
+	function stopFlow() {
+		flowState = undefined;
+		flowProgress = 1;
+		flowSeqMode = 'closed';
+		flowHoveredParticipant = undefined;
+		lastFlowSig = '';
+	}
+
+	/** Jump C4 flow playback to a clicked message in the floating/docked sequence window, switching alt branches if needed. */
+	function jumpToSequenceMessage(msgKey: string) {
+		const fs = flowState;
+		const res = checked;
+		if (!fs || !res?.model || !res.profile || !diagram || !flowSeqDiagram) return;
+		const msg = flowSeqDiagram.messages.find((m) => m.key === msgKey);
+		const seq = sequences.find((s) => s.id === fs.sequenceId);
+		if (!msg || !seq) return;
+		const nextBranches = { ...fs.branchChoices };
+		for (const bp of msg.branchPath) {
+			nextBranches[bp.blockKey] = bp.branchIndex;
+		}
+		const nextCompiled = compilePlayback(res.model, res.profile, seq, diagram, nextBranches);
+		const targetIdx = nextCompiled.frameByMessageKey.get(msgKey);
+		if (targetIdx === undefined) return;
+		flowState = {
+			...fs,
+			playing: false,
+			branchChoices: nextBranches,
+			frameIndex: clampFrame(targetIdx, nextCompiled.frames.length)
+		};
+	}
+
+	function toggleFlow() {
+		if (flowState) return stopFlow();
+		if (sequences[0]) startFlow(sequences[0].id);
+	}
+
+	function openSequenceTab(id: string) {
+		touched();
+		if (flowState) stopFlow();
+		sequenceId = id;
+	}
+
+	function openViewTab(id: string) {
+		touched();
+		sequenceId = undefined;
+		viewId = id;
 	}
 
 	/** Show a tour step: switch view if needed, apply its filter state, glide the camera to it. */
@@ -264,8 +524,13 @@
 		const res = checked;
 		const cs = currentStep(next, res?.model?.tours ?? []);
 		if (!res?.model || !res.profile || !cs) return;
+		if (flowState) stopFlow();
+		sequenceId = undefined;
 		// a tour that starts shows its card, whatever became of the last one
-		if (!tourState) card = 'open';
+		if (!tourState) {
+			card = 'open';
+			rightCollapsed = false;
+		}
 		tourState = { ...next, exploring: false };
 		picked = false;
 		const f = stepFilter(res.model, res.profile, cs.step);
@@ -313,18 +578,49 @@
 	}
 
 	function onKey(e: KeyboardEvent) {
-		if (!tourState || !active) return;
 		const t = e.target as HTMLElement | null;
 		if (t && (t.closest('input, select, textarea') || t.isContentEditable)) return;
-		if (e.key === 'ArrowRight' || e.key === 'PageDown') {
-			e.preventDefault();
-			stepBy(1);
-		} else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
-			e.preventDefault();
-			stepBy(-1);
-		} else if (e.key === 'Escape') {
-			e.preventDefault();
-			exitTour();
+		if (!compact && !e.metaKey && !e.ctrlKey && !e.altKey) {
+			if (e.key === '[') {
+				e.preventDefault();
+				leftCollapsed = !leftCollapsed;
+				return;
+			}
+			if (e.key === ']' && hasRightContent) {
+				e.preventDefault();
+				rightCollapsed = !rightCollapsed;
+				return;
+			}
+		}
+		if (tourState && active) {
+			if (e.key === 'ArrowRight' || e.key === 'PageDown') {
+				e.preventDefault();
+				stepBy(1);
+			} else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+				e.preventDefault();
+				stepBy(-1);
+			} else if (e.key === 'Escape') {
+				e.preventDefault();
+				exitTour();
+			}
+			return;
+		}
+		if (flowState && compiledFlow && !activeSequence) {
+			const total = compiledFlow.frames.length;
+			if (e.key === ' ') {
+				e.preventDefault();
+				const atEnd = flowState.frameIndex >= total - 1;
+				flowState = { ...flowState, frameIndex: atEnd && !flowState.playing ? 0 : flowState.frameIndex, playing: !flowState.playing };
+			} else if (e.key === 'ArrowRight') {
+				e.preventDefault();
+				flowState = { ...flowState, playing: false, frameIndex: clampFrame(flowState.frameIndex + 1, total) };
+			} else if (e.key === 'ArrowLeft') {
+				e.preventDefault();
+				flowState = { ...flowState, playing: false, frameIndex: clampFrame(flowState.frameIndex - 1, total) };
+			} else if (e.key === 'Escape') {
+				e.preventDefault();
+				stopFlow();
+			}
 		}
 	}
 
@@ -335,8 +631,17 @@
 		return diagram.notes.filter((n) => keys.has(n.note.id ?? `note:${all.indexOf(n.note) + 1}`));
 	});
 
+	const effectiveFilter = $derived.by((): FilterState => {
+		if (!flowState || !compiledFlow || activeSequence) return filter;
+		const spot = flowSpotlight(compiledFlow, flowState.frameIndex);
+		return {
+			...filter,
+			spotlight: spot.length ? spot : undefined,
+			dimOthers: true
+		};
+	});
 	const keys = $derived(diagram ? itemKeys(diagram) : new Map());
-	const emphasis = $derived(diagram ? classify(diagram, filter, keys) : new Map());
+	const emphasis = $derived(diagram ? classify(diagram, effectiveFilter, keys) : new Map());
 	const errors = $derived(diagnostics.filter((d) => d.severity === 'error'));
 	const warnings = $derived(diagnostics.filter((d) => d.severity !== 'error'));
 
@@ -347,6 +652,8 @@
 		profileJson = ex.profile;
 		sourceName = ex.label;
 		viewId = undefined;
+		sequenceId = undefined;
+		flowState = undefined;
 	}
 
 	async function readFiles(files: FileList | File[]) {
@@ -359,6 +666,8 @@
 					sourceName = f.name;
 					exampleId = '';
 					viewId = undefined;
+					sequenceId = undefined;
+					flowState = undefined;
 				}
 			} catch (e) {
 				error = `${f.name}: ${e instanceof Error ? e.message : String(e)}`;
@@ -368,7 +677,18 @@
 
 	async function exportSvg() {
 		const res = checked;
-		if (!res?.model || !res.profile || !diagram) return;
+		if (!res?.model || !res.profile) return;
+		if (activeSequence && seqDiagram) {
+			const r = renderSequence(res.model as Model, res.profile as Profile, { sequence: activeSequence.id });
+			const url = URL.createObjectURL(new Blob([r.svg], { type: 'image/svg+xml' }));
+			const a = document.createElement('a');
+			a.href = url;
+			a.download = `${res.model.id ?? 'diagram'}-seq-${activeSequence.id}.svg`;
+			a.click();
+			URL.revokeObjectURL(url);
+			return;
+		}
+		if (!diagram) return;
 		const r = await renderView(res.model as Model, res.profile as Profile, { view: diagram.scene.view.id });
 		const url = URL.createObjectURL(new Blob([r.svg], { type: 'image/svg+xml' }));
 		const a = document.createElement('a');
@@ -402,15 +722,63 @@
 	}} />
 {/snippet}
 
+{#snippet sideSeq(d: SequenceDiagram)}
+	<div class="title">
+		<h1>{d.sequence.title}</h1>
+		{#if d.sequence.subtitle}<p>{d.sequence.subtitle}</p>{/if}
+	</div>
+	{#if d.sequence.focus?.length}
+		<div class="focus">
+			<h3>Review focus</h3>
+			<ul>
+				{#each d.sequence.focus as f, i (i)}<li>{f}</li>{/each}
+			</ul>
+		</div>
+	{/if}
+	<LegendPanel
+		legend={d.legend}
+		isOn={(f) => {
+			const ks = f.split(',').filter(Boolean);
+			return ks.length > 0 && ks.every((k) => seqHighlight.includes(k));
+		}}
+		ontoggle={(f) => {
+			const ks = f.split(',').filter(Boolean);
+			const on = ks.every((k) => seqHighlight.includes(k));
+			seqHighlight = on ? seqHighlight.filter((k) => !ks.includes(k)) : [...new Set([...seqHighlight, ...ks])];
+		}}
+	/>
+{/snippet}
+
 {#snippet viewTabs()}
-	{#if views.length > 1}
-		<div class="tabs" role="tablist">
-			{#each views as v (v.id)}
-				<button role="tab" aria-selected={diagram?.scene.view.id === v.id} class:active={diagram?.scene.view.id === v.id} title={v.title ?? v.id} onclick={() => {
-					touched();
-					viewId = v.id;
-				}}>{v.id}</button>
-			{/each}
+	{#if views.length + sequences.length > 1}
+		<div class="tab-groups">
+			{#if views.length}
+				<div class="tabs" role="tablist" aria-label="Views">
+					{#each views as v (v.id)}
+						<button
+							role="tab"
+							aria-selected={!activeSequence && diagram?.scene.view.id === v.id}
+							class:active={!activeSequence && diagram?.scene.view.id === v.id}
+							title={v.title ?? v.id}
+							onclick={() => openViewTab(v.id)}
+						>{v.id}</button>
+					{/each}
+				</div>
+			{/if}
+			{#if sequences.length}
+				<span class="tab-div" aria-hidden="true"></span>
+				<div class="tabs seq-tabs" role="tablist" aria-label="Sequences">
+					{#each sequences as seq (seq.id)}
+						<button
+							role="tab"
+							aria-selected={activeSequence?.id === seq.id}
+							class:active={activeSequence?.id === seq.id}
+							title={seq.title}
+							onclick={() => openSequenceTab(seq.id)}
+						><span class="seq-glyph" aria-hidden="true">⇅</span> {seq.id}</button>
+					{/each}
+				</div>
+			{/if}
 		</div>
 	{/if}
 {/snippet}
@@ -429,27 +797,45 @@
 {/snippet}
 
 {#snippet tourButton()}
+	{#if activeSequence}
+		<button
+			class="flow-btn"
+			onclick={() => startFlow(activeSequence.id)}
+			title="Animate this sequence on the C4 diagram"
+		>▶ Animate on C4</button>
+	{:else if sequences.length}
+		<button
+			class="flow-btn"
+			class:on={!!flowState}
+			onclick={toggleFlow}
+			title={flowState ? 'Close sequence flow animation (Esc)' : 'Animate sequence data flow on this C4 view'}
+		>{flowState ? '■ Stop flow' : '▶ Flow'}</button>
+	{/if}
 	{#if tours.length}
 		<button class="tour-btn" class:on={!!tourState} onclick={startOrExit} title={tourState ? 'Exit the guided tour (Esc)' : (tours[0].summary ?? tours[0].title)}>{tourState ? '■ Exit tour' : '▶ Tour'}</button>
 	{/if}
 {/snippet}
 
 {#snippet filters()}
-	<label class="check"><input type="checkbox" checked={filter.onlyChanges} onchange={(e) => { touched(); filter = { ...filter, onlyChanges: e.currentTarget.checked }; }} /> Only changes</label>
-	{#if filter.highlight.length}<button onclick={() => { touched(); filter = { ...filter, highlight: [] }; }}>Clear highlight</button>{/if}
+	{#if !activeSequence}
+		<label class="check"><input type="checkbox" checked={filter.onlyChanges} onchange={(e) => { touched(); filter = { ...filter, onlyChanges: e.currentTarget.checked }; }} /> Only changes</label>
+		{#if filter.highlight.length}<button onclick={() => { touched(); filter = { ...filter, highlight: [] }; }}>Clear highlight</button>{/if}
+	{:else if seqHighlight.length}
+		<button onclick={() => (seqHighlight = [])}>Clear highlight</button>
+	{/if}
 {/snippet}
 
 {#snippet zoomControls()}
 	<div class="zoom">
-		<button onclick={() => canvas?.zoomBy(1 / 1.25)} aria-label="Zoom out">−</button>
+		<button onclick={() => (activeSequence ? seqCanvas?.zoomBy(1 / 1.25) : canvas?.zoomBy(1 / 1.25))} aria-label="Zoom out">−</button>
 		<span>{Math.round(zoom * 100)}%</span>
-		<button onclick={() => canvas?.zoomBy(1.25)} aria-label="Zoom in">+</button>
+		<button onclick={() => (activeSequence ? seqCanvas?.zoomBy(1.25) : canvas?.zoomBy(1.25))} aria-label="Zoom in">+</button>
 		<button onclick={fitView}>Fit</button>
 	</div>
 {/snippet}
 
 {#snippet exportButton()}
-	<button onclick={exportSvg} disabled={!diagram}>Export SVG</button>
+	<button onclick={exportSvg} disabled={activeSequence ? !seqDiagram : !diagram}>Export SVG</button>
 {/snippet}
 
 {#snippet tourCard(cs: NonNullable<ReturnType<typeof currentStep>>, state: TourState, floating: boolean)}
@@ -530,6 +916,22 @@
 			{@render viewTabs()}
 			{@render tourButton()}
 		{:else}
+			<button
+				class="panel-toggle"
+				class:active={!leftCollapsed}
+				aria-expanded={!leftCollapsed}
+				aria-label={leftCollapsed ? 'Show left sidebar' : 'Hide left sidebar'}
+				title="{leftCollapsed ? 'Show' : 'Hide'} left sidebar ([)"
+				onclick={() => (leftCollapsed = !leftCollapsed)}
+			>
+				<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+					<rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4" />
+					<line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" stroke-width="1.4" />
+					{#if !leftCollapsed}
+						<rect x="2.2" y="3.2" width="3.2" height="9.6" fill="currentColor" opacity="0.22" />
+					{/if}
+				</svg>
+			</button>
 			<strong class="brand">c4ish</strong>
 			{@render picker()}
 			{@render filePicker()}
@@ -541,23 +943,71 @@
 			{@render filters()}
 			{@render zoomControls()}
 			{@render exportButton()}
+			{#if hasRightContent}
+				<button
+					class="panel-toggle"
+					class:active={!rightCollapsed}
+					aria-expanded={!rightCollapsed}
+					aria-label={rightCollapsed ? 'Show right panel' : 'Hide right panel'}
+					title="{rightCollapsed ? 'Show' : 'Hide'} right panel (])"
+					onclick={() => (rightCollapsed = !rightCollapsed)}
+				>
+					<svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
+						<rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.4" />
+						<line x1="10" y1="2.5" x2="10" y2="13.5" stroke="currentColor" stroke-width="1.4" />
+						{#if !rightCollapsed}
+							<rect x="10.6" y="3.2" width="3.2" height="9.6" fill="currentColor" opacity="0.22" />
+						{/if}
+					</svg>
+				</button>
+			{/if}
 		{/if}
 	</header>
 
 	<div class="body">
 		{#if compact}
-			{#if leftOpen && diagram}
+			{#if leftOpen && (activeSequence ? seqDiagram : diagram)}
 				<aside class="left floating">
 					<button class="close left-toggle" aria-label="Close" onclick={() => (leftOpen = false)}>×</button>
-					{@render side(diagram)}
+					{#if activeSequence && seqDiagram}
+						{@render sideSeq(seqDiagram)}
+					{:else if diagram}
+						{@render side(diagram)}
+					{/if}
 				</aside>
 			{/if}
-		{:else}
+		{:else if !leftCollapsed}
 			<aside class="left">
-				{#if diagram}{@render side(diagram)}{/if}
+				<button
+					class="rail-collapse left-collapse"
+					aria-label="Collapse left sidebar"
+					title="Collapse sidebar ([)"
+					onclick={() => (leftCollapsed = true)}
+				>‹</button>
+				{#if activeSequence && seqDiagram}
+					{@render sideSeq(seqDiagram)}
+				{:else if diagram}
+					{@render side(diagram)}
+				{/if}
 			</aside>
 		{/if}
 		<main class="canvas" data-sheet={compact ? sheetShape : undefined}>
+			{#if !compact && leftCollapsed}
+				<button
+					class="rail-expand left-expand"
+					aria-label="Expand left sidebar"
+					title="Show key & focus ([)"
+					onclick={() => (leftCollapsed = false)}
+				>›</button>
+			{/if}
+			{#if !compact && rightCollapsed && hasRightContent}
+				<button
+					class="rail-expand right-expand"
+					aria-label="Expand right panel"
+					title="Show details & notes (])"
+					onclick={() => (rightCollapsed = false)}
+				>‹</button>
+			{/if}
 			{#if errors.length || error}
 				<div class="errors">
 					<strong>Cannot render</strong>
@@ -567,7 +1017,21 @@
 					</ul>
 				</div>
 			{/if}
-			{#if diagram}
+			{#if activeSequence && seqDiagram}
+				<SequenceCanvas
+					bind:this={seqCanvas}
+					bind:zoom
+					diagram={seqDiagram}
+					highlight={seqHighlight}
+					selected={seqSelected}
+					stage={compact ? stage : undefined}
+					onusercamera={() => (readerMoved = true)}
+					onselect={(id) => {
+						seqSelected = id;
+						if (id) rightCollapsed = false;
+					}}
+				/>
+			{:else if diagram}
 				<DiagramCanvas
 					bind:this={canvas}
 					bind:zoom
@@ -575,15 +1039,110 @@
 					{emphasis}
 					selected={filter.selected}
 					path={filter.path ?? []}
+					{flowOverlay}
 					stage={compact ? stage : undefined}
 					onusercamera={() => (readerMoved = true)}
 					onhover={(id) => (filter = { ...filter, hover: id })}
 					onselect={(id) => {
 						if (id !== filter.selected) touched();
 						picked = !!id;
+						if (id) rightCollapsed = false;
 						filter = { ...filter, selected: id, hover: undefined };
 					}}
 				/>
+				{#if flowState && compiledFlow && checked?.model && checked.profile}
+					{#if flowSeqDiagram && flowSeqMode !== 'closed' && (compact || flowSeqMode !== 'docked')}
+						<SequenceWindow
+							diagram={flowSeqDiagram}
+							mode={compact ? 'floating' : flowSeqMode}
+							{compact}
+							activeKeys={flowActiveKeys}
+							branchChoices={flowState.branchChoices}
+							crossHighlightElementId={filter.hover ?? filter.selected}
+							stepLabel={compiledFlow.frames.length ? `${flowState.frameIndex + 1} / ${compiledFlow.frames.length}` : ''}
+							onselectmessage={jumpToSequenceMessage}
+							onselectparticipant={(elId) => {
+								const vis = resolveVisibleC4Id(elId);
+								if (vis) {
+									picked = true;
+									rightCollapsed = false;
+									filter = { ...filter, selected: vis };
+								}
+							}}
+							onhoverparticipant={(elId) => (flowHoveredParticipant = elId)}
+							onbranch={(blockKey, branchIndex) => {
+								if (!flowState) return;
+								flowState = {
+									...flowState,
+									playing: false,
+									frameIndex: 0,
+									branchChoices: { ...flowState.branchChoices, [blockKey]: branchIndex }
+								};
+							}}
+							onmode={(next) => (flowSeqMode = next)}
+							onexpandtab={() => flowState && openSequenceTab(flowState.sequenceId)}
+							onclose={() => (flowSeqMode = 'closed')}
+						/>
+					{/if}
+					<FlowPlayer
+						{sequences}
+						compiled={compiledFlow}
+						state={flowState}
+						model={checked.model}
+						profile={checked.profile}
+						{compact}
+						seqWindowOpen={flowSeqMode !== 'closed'}
+						onselectsequence={(id) => startFlow(id)}
+						ontoggleplay={() => {
+							if (!flowState || !compiledFlow) return;
+							const atEnd = flowState.frameIndex >= compiledFlow.frames.length - 1;
+							flowState = {
+								...flowState,
+								frameIndex: atEnd && !flowState.playing ? 0 : flowState.frameIndex,
+								playing: !flowState.playing
+							};
+						}}
+						onstep={(delta) => {
+							if (!flowState || !compiledFlow) return;
+							flowState = {
+								...flowState,
+								playing: false,
+								frameIndex: clampFrame(flowState.frameIndex + delta, compiledFlow.frames.length)
+							};
+						}}
+						ongoto={(index) => {
+							if (!flowState || !compiledFlow) return;
+							flowState = {
+								...flowState,
+								playing: false,
+								frameIndex: clampFrame(index, compiledFlow.frames.length)
+							};
+						}}
+						onbranch={(blockKey, branchIndex) => {
+							if (!flowState) return;
+							flowState = {
+								...flowState,
+								playing: false,
+								frameIndex: 0,
+								branchChoices: { ...flowState.branchChoices, [blockKey]: branchIndex }
+							};
+						}}
+						onspeed={() => {
+							if (!flowState) return;
+							flowState = { ...flowState, speed: nextSpeed(flowState.speed) };
+						}}
+						ontogglefollow={() => {
+							if (!flowState) return;
+							readerMoved = false;
+							flowState = { ...flowState, followCamera: !flowState.followCamera };
+						}}
+						ontoggleseqwindow={() => {
+							flowSeqMode = flowSeqMode === 'closed' ? 'floating' : 'closed';
+						}}
+						onopensequence={(id) => openSequenceTab(id)}
+						onclose={stopFlow}
+					/>
+				{/if}
 			{:else if !errors.length && !error}
 				<p class="empty">Drop a model JSON (and optionally a profile JSON) here, or pick an example.</p>
 			{/if}
@@ -597,7 +1156,9 @@
 			{/if}
 			{#if compact}
 				<div class="stage" bind:this={stage} aria-hidden="true"></div>
-				{#if sheet === 'detail' && diagram && filter.selected}
+				{#if sheet === 'detail' && activeSequence && seqDiagram && seqSelected}
+					<div class="sheet detail"><SequencePanel diagram={seqDiagram} id={seqSelected} onselect={(next) => (seqSelected = next)} /></div>
+				{:else if sheet === 'detail' && diagram && filter.selected}
 					<div class="sheet detail">{@render details(diagram, filter.selected)}</div>
 				{:else if active && tourState}
 					{#if card === 'open'}
@@ -625,22 +1186,60 @@
 				{/if}
 			{/if}
 		</main>
-		{#if !compact}
-			{#if active && tourState}
-				<div class="right">
+		{#if !compact && !activeSequence && flowState && compiledFlow && flowSeqDiagram && flowSeqMode === 'docked'}
+			<SequenceWindow
+				diagram={flowSeqDiagram}
+				mode="docked"
+				activeKeys={flowActiveKeys}
+				branchChoices={flowState.branchChoices}
+				crossHighlightElementId={filter.hover ?? filter.selected}
+				stepLabel={compiledFlow.frames.length ? `${flowState.frameIndex + 1} / ${compiledFlow.frames.length}` : ''}
+				onselectmessage={jumpToSequenceMessage}
+				onselectparticipant={(elId) => {
+					const vis = resolveVisibleC4Id(elId);
+					if (vis) {
+						picked = true;
+						rightCollapsed = false;
+						filter = { ...filter, selected: vis };
+					}
+				}}
+				onhoverparticipant={(elId) => (flowHoveredParticipant = elId)}
+				onbranch={(blockKey, branchIndex) => {
+					if (!flowState) return;
+					flowState = {
+						...flowState,
+						playing: false,
+						frameIndex: 0,
+						branchChoices: { ...flowState.branchChoices, [blockKey]: branchIndex }
+					};
+				}}
+				onmode={(next) => (flowSeqMode = next)}
+				onexpandtab={() => flowState && openSequenceTab(flowState.sequenceId)}
+				onclose={() => (flowSeqMode = 'closed')}
+			/>
+		{/if}
+		{#if !compact && !rightCollapsed && hasRightContent}
+			<div class="right">
+				<button
+					class="rail-collapse right-collapse"
+					aria-label="Collapse right panel"
+					title="Collapse panel (])"
+					onclick={() => (rightCollapsed = true)}
+				>›</button>
+				{#if activeSequence && seqDiagram && seqSelected}
+					<SequencePanel diagram={seqDiagram} id={seqSelected} onselect={(next) => (seqSelected = next)} />
+				{:else if active && tourState}
 					{@render tourCard(active, tourState, false)}
 					{#if diagram && filter.selected}{@render details(diagram, filter.selected)}{/if}
-				</div>
-			{:else if diagram && filter.selected}
-				<div class="right">{@render details(diagram, filter.selected)}</div>
-			{:else if diagram?.notes.length}
-				<div class="right">
+				{:else if diagram && filter.selected}
+					{@render details(diagram, filter.selected)}
+				{:else if diagram?.notes.length}
 					<div class="notes">
 						<h3>Notes</h3>
 						{@render noteList(diagram.notes)}
 					</div>
-				</div>
-			{/if}
+				{/if}
+			</div>
 		{/if}
 	</div>
 </div>
@@ -680,6 +1279,30 @@
 	.tour-btn.on {
 		background: #2563eb;
 		color: #fff;
+	}
+	.flow-btn {
+		border-color: #0f766e;
+		color: #0f766e;
+		font-weight: 600;
+	}
+	.flow-btn.on {
+		background: #0f766e;
+		color: #fff;
+	}
+	.tab-groups {
+		display: flex;
+		align-items: center;
+		gap: 8px;
+		flex-wrap: wrap;
+	}
+	.tab-div {
+		width: 1px;
+		height: 18px;
+		background: #cbd5e1;
+	}
+	.seq-glyph {
+		opacity: 0.7;
+		font-size: 11px;
 	}
 	.grow {
 		flex: 1;
@@ -752,10 +1375,74 @@
 		min-height: 0;
 	}
 	.left {
+		position: relative;
 		width: 290px;
 		flex: none;
 		overflow: auto;
 		border-right: 1px solid #e2e8f0;
+	}
+	.panel-toggle {
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		padding: 4px 6px;
+		color: #475569;
+	}
+	.panel-toggle.active {
+		color: #0f172a;
+		background: #f8fafc;
+	}
+	.rail-collapse {
+		position: sticky;
+		top: 6px;
+		float: right;
+		margin: 6px 6px 0 0;
+		z-index: 3;
+		width: 22px;
+		height: 22px;
+		padding: 0;
+		line-height: 1;
+		font-size: 15px;
+		color: #64748b;
+		background: rgba(255, 255, 255, 0.92);
+		border: 1px solid #e2e8f0;
+		border-radius: 4px;
+	}
+	.rail-collapse:hover {
+		color: #0f172a;
+		border-color: #cbd5e1;
+	}
+	.right-collapse {
+		float: left;
+		margin: 6px 0 0 6px;
+	}
+	.rail-expand {
+		position: absolute;
+		top: 10px;
+		z-index: 7;
+		width: 24px;
+		height: 32px;
+		padding: 0;
+		line-height: 1;
+		font-size: 16px;
+		color: #475569;
+		background: rgba(255, 255, 255, 0.95);
+		border: 1px solid #cbd5e1;
+		box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+	}
+	.rail-expand:hover {
+		color: #0f172a;
+		background: #f8fafc;
+	}
+	.left-expand {
+		left: 0;
+		border-left: 0;
+		border-radius: 0 5px 5px 0;
+	}
+	.right-expand {
+		right: 0;
+		border-right: 0;
+		border-radius: 5px 0 0 5px;
 	}
 	.title {
 		padding: 14px 14px 0;
@@ -794,6 +1481,7 @@
 		position: relative;
 	}
 	.right {
+		position: relative;
 		width: 340px;
 		flex: none;
 		overflow: auto;

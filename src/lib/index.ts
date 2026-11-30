@@ -17,6 +17,51 @@ export { placeLabels } from './render/labels.js';
 export { renderAppendix } from './render/page.js';
 export * from './viewer/state.js';
 export { validateTours, tourCoverage, toursCoverage, stepCovers, stepLit, type TourCoverage, type CoverageItem } from './model/tours.js';
+export {
+	validateSequences,
+	resolveMessage,
+	resolveParticipants,
+	sequenceTargetView,
+	isSequenceBlock,
+	isSequenceMessage,
+	isSequenceNote,
+	walkSequenceItems,
+	type ResolvedMessage,
+	type SequenceDiagnostic
+} from './model/sequences.js';
+export {
+	buildSequenceDiagram,
+	renderSequence,
+	renderSequenceAppendix,
+	sequenceBodySvg,
+	type SequenceActivation,
+	type SequenceBranchPath,
+	type SequenceDiagram,
+	type SequenceGroupBand,
+	type SequencePageResult,
+	type SequenceParticipant,
+	type SequenceRenderOptions,
+	type SequenceRenderedBlock,
+	type SequenceRenderedMessage,
+	type SequenceRenderedNote
+} from './render/sequence.js';
+export {
+	compilePlayback,
+	flowSpotlight,
+	visitedEdgeBadges,
+	initialFlowState,
+	clampFrame,
+	nextSpeed,
+	frameDurationMs,
+	type CompiledPlayback,
+	type FlowState,
+	type PlaybackAltGroup,
+	type PlaybackContextTag,
+	type PlaybackFrame,
+	type PlaybackHop,
+	type PlaybackOffView,
+	type VisitedEdgeBadge
+} from './viewer/sequence-player.js';
 export { exportTour, type TourExport } from './render/tour-export.js';
 export { diffModels, filterDiff, describeField, ASPECT_NAMES, type Aspect, type Difference, type FieldDifference, type ModelDiff, type ItemKind, type DeltaKind } from './model/diff.js';
 export { differenceModel, DIFFERENCE_TOUR } from './model/diff-tour.js';
