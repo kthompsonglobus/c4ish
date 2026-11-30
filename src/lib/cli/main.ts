@@ -9,6 +9,7 @@ import { ASPECT_NAMES, describeField, diffModels, filterDiff, type Aspect } from
 import { differenceModel } from '../model/diff-tour.js';
 import type { Model, ProfileInput } from '../model/types.js';
 import { renderView } from '../render/page.js';
+import { renderSequence } from '../render/sequence.js';
 import { exportTour } from '../render/tour-export.js';
 import { tourCoverage } from '../model/tours.js';
 import { packageRoot, serveViewer } from './serve.js';
@@ -17,7 +18,7 @@ const USAGE = `c4ish — reviewable architecture diagrams of a planned change
 
 Usage:
   c4ish validate <model.json> [--profile p.json] [--strict]
-  c4ish render   <model.json> [--profile p.json] [--view id | --all] [--out file.svg] [--png] [--appendix]
+  c4ish render   <model.json> [--profile p.json] [--view id | --sequence id | --all] [--out file.svg] [--png] [--appendix]
   c4ish tour     <model.json> [--profile p.json] [--tour id] [--out dir] [--png]
   c4ish view     <model.json> [--profile p.json] [--tour [id]] [--step id] [--port n] [--no-open] [--rebuild]
   c4ish code     <model.json> [--profile p.json] [--base commit] [--head commit] [--root dir] [--json]
@@ -30,7 +31,8 @@ Usage:
   c4ish --version
 
 validate  Schema + semantic checks + notation lint. Exit 1 on errors (or warnings with --strict).
-render    Writes SVG. --all renders every view to <out-dir or model dir>/<view>.svg.
+render    Writes SVG. --all renders every view to <out-dir or model dir>/<view>.svg and every
+          sequence to seq-<id>.svg. --sequence renders one sequence diagram.
           --png also rasterises with ImageMagick (magick) when available.
 tour      Writes one SVG per tour step plus index.html (offline slideshow) and tour.md into
           --out (default <model dir>/tour; one sub-directory per tour when there are several).
@@ -75,7 +77,7 @@ function parse(argv: string[]): Args {
 			const key = a.slice(2);
 			const next = argv[i + 1];
 			// --tour may stand alone (view: start the first tour)
-			const takes = ['profile', 'view', 'out', 'density', 'step', 'port', 'base', 'head', 'root', 'only'].includes(key) || (key === 'tour' && !next?.startsWith('--') && !/\.json$/i.test(next ?? ''));
+			const takes = ['profile', 'view', 'sequence', 'out', 'density', 'step', 'port', 'base', 'head', 'root', 'only'].includes(key) || (key === 'tour' && !next?.startsWith('--') && !/\.json$/i.test(next ?? ''));
 			if (takes && next !== undefined) {
 				flags.set(key, next);
 				i++;
@@ -85,9 +87,11 @@ function parse(argv: string[]): Args {
 	return { cmd: pos[0], file: pos[1], other: pos[2], flags };
 }
 
-function readJson(path: string): unknown {
+type ParsedJson = Record<string, unknown> | unknown[] | string | number | boolean | null;
+
+function readJson(path: string): ParsedJson {
 	try {
-		return JSON.parse(readFileSync(path, 'utf8'));
+		return JSON.parse(readFileSync(path, 'utf8')) as ParsedJson;
 	} catch (e) {
 		throw new Error(`cannot read ${path}: ${(e as Error).message}`);
 	}
@@ -123,14 +127,15 @@ const isProfileFile = (json: unknown): boolean => typeof json === 'object' && js
 
 /** The schema version this build reads, taken from the shipped JSON Schema so it cannot drift. */
 function schemaVersion(which: 'model' | 'profile'): number {
-	const schema = JSON.parse(readFileSync(join(packageRoot(), 'schema', `${which}.schema.json`), 'utf8')) as { properties: Record<string, { const: number }> };
+	const file = join(packageRoot(), 'schema', `${which}.schema.json`);
+	const schema = readJson(file) as { properties: Record<string, { const: number }> };
 	return schema.properties[which === 'model' ? 'schemaVersion' : 'profileVersion'].const;
 }
 
 /** Commands that take no model file. Returns undefined when `cmd` is not one of them. */
 function info(cmd: string | undefined, arg: string | undefined, flags: Map<string, string | true>): number | undefined {
 	if (flags.has('version') || cmd === 'version') {
-		const { version } = JSON.parse(readFileSync(join(packageRoot(), 'package.json'), 'utf8')) as { version: string };
+		const { version } = readJson(join(packageRoot(), 'package.json')) as { version: string };
 		console.log(`c4ish ${version} (model schema v${schemaVersion('model')}, profile schema v${schemaVersion('profile')})`);
 		return 0;
 	}
@@ -195,8 +200,33 @@ async function main(argv: string[]): Promise<number> {
 		return 1;
 	}
 	const model = result.model;
-	const views = flags.has('all') ? model.views.map((v) => v.id) : [typeof flags.get('view') === 'string' ? (flags.get('view') as string) : model.views[0].id];
 	const outFlag = flags.get('out');
+	const seqFlag = flags.get('sequence');
+
+	if (seqFlag !== undefined && !flags.has('all')) {
+		const seqId = typeof seqFlag === 'string' ? seqFlag : model.sequences?.[0]?.id;
+		if (!seqId) {
+			console.error(`${file}: model has no sequences`);
+			return 1;
+		}
+		const res = renderSequence(model, result.profile, { sequence: seqId, appendix: flags.has('appendix') });
+		const out = typeof outFlag === 'string' ? resolve(outFlag) : undefined;
+		if (!out) {
+			process.stdout.write(res.svg + '\n');
+			return 0;
+		}
+		writeFileSync(out, res.svg);
+		console.error(`wrote ${out} (${res.width}×${res.height})`);
+		if (res.appendix) {
+			const md = out.replace(/\.svg$/, '') + '.appendix.md';
+			writeFileSync(md, res.appendix);
+			console.error(`wrote ${md}`);
+		}
+		if (flags.has('png')) toPng(out, flags);
+		return 0;
+	}
+
+	const views = flags.has('all') ? model.views.map((v) => v.id) : [typeof flags.get('view') === 'string' ? (flags.get('view') as string) : model.views[0].id];
 	for (const view of views) {
 		const res = await renderView(model, result.profile, { view, appendix: flags.has('appendix') });
 		for (const w of res.warnings) console.error(`warning ${file} [view:${view}]: ${w}`);
@@ -215,6 +245,20 @@ async function main(argv: string[]): Promise<number> {
 			console.error(`wrote ${md}`);
 		}
 		if (flags.has('png')) toPng(out, flags);
+	}
+	if (flags.has('all') && model.sequences?.length) {
+		for (const seq of model.sequences) {
+			const res = renderSequence(model, result.profile, { sequence: seq.id, appendix: flags.has('appendix') });
+			const out = resolve(typeof outFlag === 'string' ? outFlag : dirname(file), `seq-${seq.id}.svg`);
+			writeFileSync(out, res.svg);
+			console.error(`wrote ${out} (${res.width}×${res.height})`);
+			if (res.appendix) {
+				const md = out.replace(/\.svg$/, '') + '.appendix.md';
+				writeFileSync(md, res.appendix);
+				console.error(`wrote ${md}`);
+			}
+			if (flags.has('png')) toPng(out, flags);
+		}
 	}
 	return 0;
 }
@@ -335,7 +379,7 @@ function printCodeReport<Owner>(file: string, report: import('../code/report.js'
 }
 
 /** The file as it was at a commit, parsed. */
-function readJsonAt(file: string, commit: string): unknown {
+function readJsonAt(file: string, commit: string): ParsedJson {
 	const dir = dirname(resolve(file));
 	const git = (args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', maxBuffer: 1 << 28, stdio: ['ignore', 'pipe', 'pipe'] });
 	let path: string;
@@ -346,7 +390,7 @@ function readJsonAt(file: string, commit: string): unknown {
 		throw new Error(`${file} is not inside a git repository; give the earlier version as a file`);
 	}
 	try {
-		return JSON.parse(git(['show', `${commit}:${path}`]));
+		return JSON.parse(git(['show', `${commit}:${path}`])) as ParsedJson;
 	} catch (e) {
 		const detail = (e as { stderr?: string }).stderr?.trim().split('\n')[0] ?? (e as Error).message;
 		throw new Error(`cannot read ${path} at ${commit}: ${detail}`);
@@ -387,12 +431,16 @@ function diff(first: string, second: string | undefined, flags: Map<string, stri
 		return 1;
 	}
 
-	const full = diffModels(oldJson as Model, modelJson as Model);
+	// SAFETY: `validateModelSchema` just passed with zero errors on `oldJson`.
+	const oldModel = oldJson as unknown as Model;
+	// SAFETY: `validateModelSchema` (or `check`) just passed with zero errors on `modelJson`.
+	const newModel = modelJson as unknown as Model;
+	const full = diffModels(oldModel, newModel);
 	const result = only ? filterDiff(full, only as Aspect[]) : full;
 
 	if (wantsReview) {
 		const out = resolve(str('out')!);
-		const review = differenceModel(oldJson as Model, checked!.model!, checked!.profile!, result);
+		const review = differenceModel(oldModel, checked!.model!, checked!.profile!, result);
 		// the review model may sit elsewhere: keep its profile path pointing at the same file
 		if (typeof review.profile === 'string') review.profile = relative(dirname(out), resolve(dirname(newFile), review.profile));
 		mkdirSync(dirname(out), { recursive: true });

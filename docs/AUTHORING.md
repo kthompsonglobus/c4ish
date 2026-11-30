@@ -30,6 +30,7 @@ A model describes **one planned change** and the unchanged context it touches. I
 | `notes` | Callouts on an element or connector: `focus`, `risk`, `note`, `question` |
 | `absences` | Things deliberately not built, stated where they would be |
 | `proposedPatterns` | Patterns this change introduces that the profile doesn't have yet |
+| `sequences` | Ordered data-flow sequences across containers/components, rendered as sequence diagrams and animated onto C4 views |
 | `tours` | The guided review; one tour with id `review` is expected |
 | `scenarios` | What the change must make possible, as `{ "id", "title" }`. Each must be walked by a tour step |
 
@@ -142,6 +143,39 @@ A contract is `{ "id": "listContract", "title": "notes.list", "change": "new", "
 - **`focus`** lists what the reviewer must check first. It is drawn as a card at the top.
 - **`include`** and **`exclude`** take element ids and mean their whole subtrees. With neither, the view shows everything its kind allows.
 - **`omitRelationships`** hides repetitive connectors in this view. The model keeps them.
+
+## Sequences
+
+A sequence documents how data flows between containers and components over time. It renders as a standalone sequence diagram (`c4ish render <model> --sequence <id>`, or `--all` as `seq-<id>.svg`) and can animate step-by-step over any C4 view in the viewer (**▶ Flow**).
+
+```json
+"sequences": [{
+  "id": "write-pin",
+  "title": "Pin write path",
+  "view": "engineering",
+  "steps": [
+    { "relationship": "pickerWrite", "label": "set pin", "data": "{ serviceVersionId, contractVersionId }" },
+    { "from": "guard", "to": "guard", "label": "check draft + tenant" },
+    {
+      "type": "alt",
+      "label": "draft",
+      "steps": [
+        { "relationship": "guardWrites", "data": "row" },
+        { "relationship": "pickerWrite", "style": "return", "label": "pin updated", "data": "{ pinId }" }
+      ],
+      "branches": [
+        { "label": "released", "steps": [{ "relationship": "pickerWrite", "style": "return", "label": "reject (frozen)" }] }
+      ]
+    }
+  ]
+}]
+```
+
+- **Link messages to `relationships[]`** with `"relationship": "<id>"` so endpoints, enforcement, contract and change state stay canonical. Setting `"style": "return"` flips the linked relationship's direction.
+- **Unlinked cross-element messages** (non-return, `from !== to` without `relationship`) emit a lint warning (`unlinked-sequence-message`, configured via `rules.unlinkedSequenceMessage`).
+- **`data`** holds a compact payload summary rendered on the arrow and in the C4 animation HUD.
+- **Blocks** support `alt` (with `branches[]`), `opt`, `loop`, and `par` (with `branches[]`), plus inline `{ "type": "note", "on": "...", "kind": "risk", "text": "..." }`.
+- **Participants** are inferred from steps in order of appearance unless explicitly listed in `participants`. Contiguous lifelines sharing a `parent` are automatically grouped under that container.
 
 ## The review tour
 

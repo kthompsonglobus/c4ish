@@ -1,5 +1,5 @@
 import { describeField, noteKeys, showValue, type Difference, type ModelDiff } from './diff.js';
-import type { Absence, Contract, Element, Model, Note, PatternDef, Profile, Relationship, Scenario, Tour, TourStep } from './types.js';
+import type { Absence, Contract, Element, Model, Note, PatternDef, Profile, Relationship, Scenario, Sequence, Tour, TourStep } from './types.js';
 import { validateModel } from './validate.js';
 import { viewMembers, viewRelationships } from './view.js';
 
@@ -27,6 +27,7 @@ const KIND_LABEL: Record<Difference['kind'], string> = {
 	absence: 'absence',
 	pattern: 'proposed pattern',
 	scenario: 'scenario',
+	sequence: 'sequence',
 	view: 'view',
 	tour: 'tour'
 };
@@ -76,6 +77,7 @@ function was(d: Difference): string {
 	if (d.kind === 'absence') return `It said: ${(d.before as Absence).text}`;
 	if (d.kind === 'note') return `It said: ${(d.before as Note).text}`;
 	if (d.kind === 'scenario') return `It was: ${(d.before as Scenario).title}`;
+	if (d.kind === 'sequence') return `It was sequence "${(d.before as Sequence).title}".`;
 	return '';
 }
 
@@ -199,6 +201,7 @@ export function differenceModel(before: Model, later: Model, profile: Profile, d
 				// a dropped element is drawn again; if it could not be, its surviving parent stands in
 				return elements.has(d.id) ? onElements([d.id], d.id) : onElements([survivor((d.before as Element).parent)]);
 			case 'relationship': {
+				// SAFETY: `d.kind === 'relationship'` guarantees `d.after ?? d.before` is a `Relationship`.
 				const r = item as unknown as Relationship;
 				return (rels.has(d.id) && onRelationship(d.id)) || onElements([r.from, r.to]);
 			}

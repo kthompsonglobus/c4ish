@@ -20,7 +20,7 @@ import type { Model, Note, Part, Tie } from './types.js';
 export type Aspect = 'structure' | 'text' | 'code' | 'presentation' | 'provenance';
 export const ASPECT_NAMES: Aspect[] = ['structure', 'text', 'code', 'presentation', 'provenance'];
 
-export type ItemKind = 'model' | 'element' | 'relationship' | 'contract' | 'note' | 'absence' | 'pattern' | 'scenario' | 'view' | 'tour';
+export type ItemKind = 'model' | 'element' | 'relationship' | 'contract' | 'note' | 'absence' | 'pattern' | 'scenario' | 'sequence' | 'view' | 'tour';
 export type DeltaKind = 'added' | 'removed' | 'changed';
 
 export interface FieldDifference {
@@ -158,6 +158,7 @@ export const ASPECTS: Record<ItemKind | Exclude<MemberKind, 'clause'>, PropertyT
 		code: C
 	},
 	scenario: { title: T },
+	sequence: { title: T, subtitle: T, focus: T, view: P, participants: S, steps: S },
 	view: {},
 	tour: {}
 };
@@ -193,18 +194,23 @@ function itemAspect(kind: ItemKind, item: unknown): Aspect {
 /* Comparison                                                          */
 /* ------------------------------------------------------------------ */
 
-function canonical(value: unknown, unordered: boolean): unknown {
+type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
+
+function canonical(value: unknown, unordered: boolean): JsonValue | undefined {
 	if (Array.isArray(value)) {
-		const items = value.map((v) => canonical(v, false));
+		const items = value.map((v) => canonical(v, false) ?? null);
 		return unordered ? [...items].sort((a, b) => (JSON.stringify(a) < JSON.stringify(b) ? -1 : 1)) : items;
 	}
-	if (value && typeof value === 'object')
-		return Object.fromEntries(
-			Object.keys(value)
-				.sort()
-				.map((k) => [k, canonical((value as Record<string, unknown>)[k], false)])
-		);
-	return value;
+	if (value && typeof value === 'object') {
+		const out: Record<string, JsonValue> = {};
+		for (const k of Object.keys(value).sort()) {
+			const c = canonical((value as Record<string, unknown>)[k], false);
+			if (c !== undefined) out[k] = c;
+		}
+		return out;
+	}
+	if (value === null || typeof value === 'boolean' || typeof value === 'number' || typeof value === 'string') return value;
+	return undefined;
 }
 
 const same = (a: unknown, b: unknown, unordered = false) => JSON.stringify(canonical(a, unordered)) === JSON.stringify(canonical(b, unordered));
@@ -352,6 +358,7 @@ export function diffModels(before: Model, after: Model): ModelDiff {
 	collection('contract', before.contracts, after.contracts, ids);
 	collection('pattern', before.proposedPatterns, after.proposedPatterns, ids);
 	collection('scenario', before.scenarios, after.scenarios, ids);
+	collection('sequence', before.sequences, after.sequences, ids);
 	collection('absence', before.absences, after.absences, ids);
 	collection('note', before.notes, after.notes, noteKeys);
 	collection('view', before.views, after.views, ids);

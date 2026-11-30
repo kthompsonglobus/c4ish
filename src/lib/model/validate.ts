@@ -1,5 +1,6 @@
 import { viewMembers } from './view.js';
 import { validateTours } from './tours.js';
+import { validateSequences } from './sequences.js';
 import { Ajv, type ErrorObject, type ValidateFunction } from 'ajv';
 import type { Divergence, Element, Model, Part, Profile, ProfileInput, Severity, View } from './types.js';
 import { modelSchema, profileSchema } from './schema.js';
@@ -295,8 +296,9 @@ export function validateModel(model: Model, profile: Profile): Diagnostic[] {
 		if (notation.forbidSiblingChains) siblingChains(model, v, viewMembers(model, profile, v), elements, (m, at) => lint(rules.siblingChains, 'sibling-chain', m, at));
 	}
 
-	// ---- tours (only when the model is otherwise sound) -------------------------
+	// ---- sequences & tours (only when the core model is otherwise sound) --------
 	if (!out.some((d) => d.severity === 'error')) {
+		out.push(...validateSequences(model, profile));
 		for (const d of validateTours(model, profile)) {
 			if (d.code === 'tour-coverage' || d.code === 'scenario-coverage') lint(rules.tourCoverage, d.code, d.message, d.at);
 			else out.push(d);

@@ -581,6 +581,139 @@
 			"colour": "#a21caf"
 		}
 	],
+	"sequences": [
+		{
+			"id": "write-pin",
+			"title": "Pin write path",
+			"subtitle": "UI pin updates go through the wiring guard before writing",
+			"focus": [
+				"Only draft service versions may move their pin; released versions are rejected by the wiring guard.",
+				"The guard enforces one pin per (serviceVersion, contract) in application code."
+			],
+			"view": "engineering",
+			"participants": [
+				"route",
+				"frame",
+				"picker",
+				"guard",
+				"pins",
+				"contractVersions"
+			],
+			"steps": [
+				{
+					"id": "open-frame",
+					"relationship": "routeFrame",
+					"label": "mount version frame",
+					"data": "{ contractId, version }"
+				},
+				{
+					"id": "open-picker",
+					"relationship": "framePicker",
+					"label": "render wiring picker",
+					"data": "{ activeTab: 'wiring' }"
+				},
+				{
+					"id": "submit-pin",
+					"relationship": "pickerWrite",
+					"label": "set pin",
+					"data": "{ serviceVersionId, contractVersionId, role }"
+				},
+				{
+					"id": "check-draft",
+					"from": "guard",
+					"to": "guard",
+					"label": "check draft + same tenant",
+					"data": "assert(status === 'draft')"
+				},
+				{
+					"id": "branch-lifecycle",
+					"type": "alt",
+					"label": "serviceVersion is draft",
+					"steps": [
+						{
+							"id": "upsert-pin",
+							"relationship": "guardWrites",
+							"label": "upsert pin row",
+							"data": "{ serviceVersionId, contractId, contractVersionId }"
+						},
+						{
+							"id": "verify-fk",
+							"relationship": "pinContract",
+							"label": "validate typed contract ref",
+							"data": "Id<contractVersions>"
+						},
+						{
+							"id": "write-ok",
+							"relationship": "pickerWrite",
+							"style": "return",
+							"label": "pin updated",
+							"data": "{ pinId, updatedAt }"
+						}
+					],
+					"branches": [
+						{
+							"label": "serviceVersion is released",
+							"steps": [
+								{
+									"id": "write-rejected",
+									"relationship": "pickerWrite",
+									"style": "return",
+									"label": "reject (frozen)",
+									"data": "{ error: 'VERSION_RELEASED' }"
+								}
+							]
+						}
+					]
+				},
+				{
+					"id": "note-cli-risk",
+					"type": "note",
+					"on": "pins",
+					"kind": "risk",
+					"text": "Admin CLI bulk import bypasses the wiring guard and writes serviceContractPins directly."
+				}
+			]
+		},
+		{
+			"id": "read-wiring",
+			"title": "Wiring tab read path",
+			"subtitle": "Tenant-scoped read joins pins to service versions",
+			"view": "engineering",
+			"participants": [
+				"route",
+				"wiringRead",
+				"pins",
+				"serviceVersions"
+			],
+			"steps": [
+				{
+					"id": "load-wiring",
+					"relationship": "routeRead",
+					"label": "load providers + consumers",
+					"data": "{ contractVersionId }"
+				},
+				{
+					"id": "query-pins",
+					"relationship": "readPins",
+					"label": "query by_contract_version",
+					"data": "index(tenantId, contractVersionId)"
+				},
+				{
+					"id": "join-services",
+					"relationship": "pinService",
+					"label": "resolve service versions",
+					"data": "Id<serviceVersions>"
+				},
+				{
+					"id": "return-wiring",
+					"relationship": "routeRead",
+					"style": "return",
+					"label": "providers + consumers",
+					"data": "{ providers[], consumers[] }"
+				}
+			]
+		}
+	],
 	"tours": [
 		{
 			"id": "review",

@@ -125,6 +125,7 @@ export const defaultProfile: Profile = {
 		textBudget: 'warning',
 		removedWithLiveEdges: 'warning',
 		missingPattern: 'warning',
+		unlinkedSequenceMessage: 'warning',
 		titleMaxChars: 40,
 		subtitleMaxChars: 64,
 		labelMaxChars: 40

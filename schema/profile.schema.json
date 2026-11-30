@@ -452,6 +452,13 @@
 						"off"
 					]
 				},
+				"unlinkedSequenceMessage": {
+					"enum": [
+						"error",
+						"warning",
+						"off"
+					]
+				},
 				"titleMaxChars": {
 					"type": "integer"
 				},

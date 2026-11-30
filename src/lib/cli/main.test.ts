@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
@@ -31,6 +31,21 @@ describe('c4ish on a pipe', () => {
 		const profile = JSON.parse(c4ish('profile'));
 		expect(profile.elementKinds.component.category).toBe('code');
 		expect(profile.rules.missingPattern).toBe('warning');
+		expect(profile.rules.unlinkedSequenceMessage).toBe('warning');
+	}, 30_000);
+
+	it('renders sequences with --sequence and --all', () => {
+		const model = join(packageRoot(), 'examples/versioned-wiring/model.c4ish.json');
+		const svg = c4ish('render', model, '--sequence', 'write-pin');
+		expect(svg).toContain('<svg');
+		expect(svg).toContain('SEQUENCE VIEW');
+		expect(svg).toContain('Pin write path');
+
+		c4ish('render', model, '--all', '--out', dir);
+		expect(existsSync(join(dir, 'engineering.svg'))).toBe(true);
+		expect(existsSync(join(dir, 'seq-write-pin.svg'))).toBe(true);
+		expect(existsSync(join(dir, 'seq-read-wiring.svg'))).toBe(true);
+		expect(readFileSync(join(dir, 'seq-read-wiring.svg'), 'utf8')).toContain('Wiring tab read path');
 	}, 30_000);
 });
 

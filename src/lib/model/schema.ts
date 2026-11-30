@@ -48,6 +48,66 @@ export const modelSchema = {
 	type: 'object',
 	required: ['schemaVersion', 'title', 'views', 'elements'],
 	additionalProperties: false,
+	definitions: {
+		sequenceItem: {
+			anyOf: [
+				{
+					type: 'object',
+					additionalProperties: false,
+					properties: {
+						id,
+						type: { const: 'message' },
+						relationship: id,
+						from: id,
+						to: id,
+						style: { enum: ['call', 'async', 'return'] },
+						label: text,
+						data: text,
+						details: textOrLines,
+						enforcement: text,
+						contract: id,
+						change: text
+					}
+				},
+				{
+					type: 'object',
+					required: ['type', 'label', 'steps'],
+					additionalProperties: false,
+					properties: {
+						id,
+						type: { enum: ['alt', 'opt', 'loop', 'par'] },
+						label: text,
+						steps: { type: 'array', minItems: 1, items: { $ref: '#/definitions/sequenceItem' } },
+						branches: {
+							type: 'array',
+							minItems: 1,
+							items: {
+								type: 'object',
+								required: ['steps'],
+								additionalProperties: false,
+								properties: {
+									label: text,
+									steps: { type: 'array', minItems: 1, items: { $ref: '#/definitions/sequenceItem' } }
+								}
+							}
+						}
+					}
+				},
+				{
+					type: 'object',
+					required: ['type', 'text'],
+					additionalProperties: false,
+					properties: {
+						id,
+						type: { const: 'note' },
+						on: { anyOf: [id, { type: 'array', minItems: 1, items: id }] },
+						kind: { enum: ['focus', 'risk', 'note', 'question'] },
+						text
+					}
+				}
+			]
+		}
+	},
 	properties: {
 		$schema: text,
 		schemaVersion: { const: 1 },
@@ -273,6 +333,36 @@ export const modelSchema = {
 				}
 			}
 		},
+		sequences: {
+			type: 'array',
+			items: {
+				type: 'object',
+				required: ['id', 'title', 'steps'],
+				additionalProperties: false,
+				properties: {
+					id,
+					title: text,
+					subtitle: text,
+					focus: { type: 'array', items: text },
+					view: id,
+					participants: {
+						type: 'array',
+						items: {
+							anyOf: [
+								id,
+								{
+									type: 'object',
+									required: ['element'],
+									additionalProperties: false,
+									properties: { element: id, label: text }
+								}
+							]
+						}
+					},
+					steps: { type: 'array', minItems: 1, items: { $ref: '#/definitions/sequenceItem' } }
+				}
+			}
+		},
 		scenarios: {
 			type: 'array',
 			items: {
@@ -401,6 +491,7 @@ export const profileSchema = {
 				removedWithLiveEdges: severity,
 				tourCoverage: severity,
 				missingPattern: severity,
+				unlinkedSequenceMessage: severity,
 				titleMaxChars: { type: 'integer' },
 				subtitleMaxChars: { type: 'integer' },
 				labelMaxChars: { type: 'integer' }

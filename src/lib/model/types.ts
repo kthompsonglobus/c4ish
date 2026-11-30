@@ -28,11 +28,80 @@ export interface Model {
 	proposedPatterns?: PatternDef[];
 	/** Scripted review walkthroughs across the views (usually one). */
 	tours?: Tour[];
+	/** Ordered data-flow sequences across containers/components, rendered as sequence diagrams and animated over C4 views. */
+	sequences?: Sequence[];
 	/**
 	 * What the change must make possible, by id and title only (the rest stays in the plan text).
 	 * Tour steps name the scenarios they walk; a scenario no step walks is reported.
 	 */
 	scenarios?: Scenario[];
+}
+
+export interface Sequence {
+	id: string;
+	title: string;
+	subtitle?: string;
+	/** What the reviewer should check in this flow. Shown in the review focus card. */
+	focus?: string[];
+	/** Default C4 view id to animate this sequence onto (defaults to the first engineering view, else the first view). */
+	view?: string;
+	/** Explicit lifeline order (element ids). Inferred from step order when omitted. */
+	participants?: SequenceParticipantRef[];
+	/** Ordered messages, control-flow blocks and inline notes. */
+	steps: SequenceItem[];
+}
+
+export type SequenceParticipantRef = string | { element: string; label?: string };
+
+export type SequenceItem = SequenceMessage | SequenceBlock | SequenceNote;
+
+export interface SequenceMessage {
+	id?: string;
+	/** Optional discriminator (default `'message'`). */
+	type?: 'message';
+	/** Optional link to `model.relationships[]`; inherits from, to, kind, enforcement, contract and change. */
+	relationship?: string;
+	/** Required when `relationship` is omitted; validated against `relationship` when both are given. */
+	from?: string;
+	to?: string;
+	/** `'call'` (default, filled arrow), `'async'` (open arrow), `'return'` (dashed arrow; flips a linked relationship). */
+	style?: 'call' | 'async' | 'return';
+	/** Short action label (<= labelMaxChars). Falls back to the linked relationship's label or kind. */
+	label?: string;
+	/** Compact data payload summary (e.g. `"{ orderId, body }"`). Shown on the arrow and animation HUD. */
+	data?: string;
+	details?: string | string[];
+	/** Enforcement level (inherited from `relationship` when linked). */
+	enforcement?: string;
+	/** Contract id (inherited from `relationship` when linked). */
+	contract?: string;
+	/** Change state (inherited from `relationship` when linked). */
+	change?: string;
+}
+
+export interface SequenceBranch {
+	label?: string;
+	steps: SequenceItem[];
+}
+
+export interface SequenceBlock {
+	id?: string;
+	type: 'alt' | 'opt' | 'loop' | 'par';
+	/** Guard condition, loop predicate or parallel label. */
+	label: string;
+	/** Primary branch / body steps. */
+	steps: SequenceItem[];
+	/** Additional branches (`alt` else/else-if branches or `par` concurrent lanes). */
+	branches?: SequenceBranch[];
+}
+
+export interface SequenceNote {
+	id?: string;
+	type: 'note';
+	/** Lifeline element id(s) the note spans; omit for a full-width note. */
+	on?: string | string[];
+	kind?: 'focus' | 'risk' | 'note' | 'question';
+	text: string;
 }
 
 export interface Scenario {
@@ -403,6 +472,8 @@ export interface LintRules {
 	tourCoverage?: Severity;
 	/** A new or modified element of a code or data kind that states neither a pattern nor `bespoke`. */
 	missingPattern?: Severity;
+	/** A cross-element, non-return sequence message that does not link to a model relationship. Default warning. */
+	unlinkedSequenceMessage?: Severity;
 	titleMaxChars?: number;
 	subtitleMaxChars?: number;
 	labelMaxChars?: number;

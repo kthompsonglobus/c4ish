@@ -630,7 +630,7 @@ describe('aspect table', () => {
 	type Schema = { properties?: Record<string, Schema>; items?: Schema };
 	const top = modelSchema.properties as unknown as Record<string, Schema>;
 	const element = top.elements.items!.properties!;
-	const collections = ['views', 'elements', 'relationships', 'contracts', 'notes', 'absences', 'proposedPatterns', 'tours', 'scenarios'];
+	const collections = ['views', 'elements', 'relationships', 'contracts', 'notes', 'absences', 'proposedPatterns', 'tours', 'sequences', 'scenarios'];
 	const tables: [keyof typeof ASPECTS, string[]][] = [
 		['model', Object.keys(top).filter((k) => !collections.includes(k))],
 		['element', Object.keys(element)],
@@ -643,7 +643,8 @@ describe('aspect table', () => {
 		['note', Object.keys(top.notes.items!.properties!)],
 		['absence', Object.keys(top.absences.items!.properties!)],
 		['pattern', Object.keys(top.proposedPatterns.items!.properties!)],
-		['scenario', Object.keys(top.scenarios.items!.properties!)]
+		['scenario', Object.keys(top.scenarios.items!.properties!)],
+		['sequence', Object.keys(top.sequences.items!.properties!)]
 	];
 	for (const [table, props] of tables)
 		it(`names every ${table} property in the schema, and nothing else`, () => {
