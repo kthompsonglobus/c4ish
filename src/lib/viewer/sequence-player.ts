@@ -98,11 +98,14 @@ export interface VisitedEdgeBadge {
 	steps: number[];
 }
 
+export const FLOW_SPEEDS = [0.2, 0.35, 0.5, 0.75, 1, 1.5, 2, 3] as const;
+export type FlowSpeed = (typeof FLOW_SPEEDS)[number];
+
 export interface FlowState {
 	sequenceId: string;
 	frameIndex: number;
 	playing: boolean;
-	speed: 0.5 | 1 | 2;
+	speed: FlowSpeed;
 	branchChoices: Record<string, number>;
 	followCamera: boolean;
 }
@@ -123,12 +126,13 @@ export function clampFrame(index: number, total: number): number {
 	return Math.max(0, Math.min(total - 1, index));
 }
 
-export function nextSpeed(speed: FlowState['speed']): FlowState['speed'] {
-	return speed === 1 ? 2 : speed === 2 ? 0.5 : 1;
+export function nextSpeed(speed: FlowSpeed): FlowSpeed {
+	const idx = FLOW_SPEEDS.indexOf(speed);
+	return FLOW_SPEEDS[(idx + 1) % FLOW_SPEEDS.length];
 }
 
 /** Step duration in milliseconds for autoplay at a given speed. */
-export function frameDurationMs(speed: FlowState['speed']): number {
+export function frameDurationMs(speed: FlowSpeed): number {
 	return Math.round(1400 / speed);
 }
 

@@ -46,6 +46,7 @@ export {
 	type SequenceRenderedNote
 } from './render/sequence.js';
 export {
+	FLOW_SPEEDS,
 	compilePlayback,
 	flowSpotlight,
 	visitedEdgeBadges,
@@ -54,6 +55,7 @@ export {
 	nextSpeed,
 	frameDurationMs,
 	type CompiledPlayback,
+	type FlowSpeed,
 	type FlowState,
 	type PlaybackAltGroup,
 	type PlaybackContextTag,

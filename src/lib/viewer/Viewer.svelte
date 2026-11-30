@@ -24,7 +24,6 @@
 		flowSpotlight,
 		frameDurationMs,
 		initialFlowState,
-		nextSpeed,
 		visitedEdgeBadges,
 		type FlowState
 	} from './sequence-player.js';
@@ -1141,9 +1140,9 @@
 								branchChoices: { ...flowState.branchChoices, [blockKey]: branchIndex }
 							};
 						}}
-						onspeed={() => {
+						onspeed={(speed) => {
 							if (!flowState) return;
-							flowState = { ...flowState, speed: nextSpeed(flowState.speed) };
+							flowState = { ...flowState, speed };
 						}}
 						ontogglefollow={() => {
 							if (!flowState) return;

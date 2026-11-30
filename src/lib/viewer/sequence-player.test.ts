@@ -140,9 +140,10 @@ describe('sequence-player', () => {
 		expect(clampFrame(-3, 5)).toBe(0);
 		expect(clampFrame(10, 5)).toBe(4);
 		expect(clampFrame(2, 0)).toBe(0);
-		expect(nextSpeed(1)).toBe(2);
-		expect(nextSpeed(2)).toBe(0.5);
-		expect(nextSpeed(0.5)).toBe(1);
+		expect(nextSpeed(1)).toBe(1.5);
+		expect(nextSpeed(3)).toBe(0.2);
+		expect(nextSpeed(0.2)).toBe(0.35);
+		expect(frameDurationMs(0.2)).toBeGreaterThan(frameDurationMs(0.5));
 		expect(frameDurationMs(2)).toBeLessThan(frameDurationMs(1));
 	});
 });

@@ -1,11 +1,11 @@
 <script lang="ts">
 	import type { Model, Profile, Sequence } from '../model/types.js';
-	import type { CompiledPlayback, FlowState } from './sequence-player.js';
+	import { FLOW_SPEEDS, frameDurationMs, type CompiledPlayback, type FlowSpeed, type FlowState } from './sequence-player.js';
 
 	let {
 		sequences,
 		compiled,
-		state,
+		state: flow,
 		model,
 		profile,
 		compact = false,
@@ -33,29 +33,63 @@
 		onstep: (delta: number) => void;
 		ongoto: (index: number) => void;
 		onbranch: (blockKey: string, branchIndex: number) => void;
-		onspeed: () => void;
+		onspeed: (speed: FlowSpeed) => void;
 		ontogglefollow: () => void;
 		ontoggleseqwindow?: () => void;
 		onopensequence: (id: string) => void;
 		onclose: () => void;
 	} = $props();
 
+	let speedOpen = $state(false);
+	let speedWrapEl: HTMLDivElement | undefined = $state();
+
+	const SPEED_LABELS: Record<FlowSpeed, string> = {
+		0.2: 'Very slow',
+		0.35: 'Slow',
+		0.5: 'Relaxed',
+		0.75: 'Gentle',
+		1: 'Normal',
+		1.5: 'Brisk',
+		2: 'Fast',
+		3: 'Rapid'
+	};
+
+	$effect(() => {
+		if (!speedOpen) return;
+		const onDown = (e: PointerEvent) => {
+			if (speedWrapEl && !speedWrapEl.contains(e.target as Node)) speedOpen = false;
+		};
+		const onKey = (e: KeyboardEvent) => {
+			if (e.key === 'Escape') {
+				speedOpen = false;
+				e.stopPropagation();
+			}
+		};
+		window.addEventListener('pointerdown', onDown, true);
+		window.addEventListener('keydown', onKey, true);
+		return () => {
+			window.removeEventListener('pointerdown', onDown, true);
+			window.removeEventListener('keydown', onKey, true);
+		};
+	});
+
 	const total = $derived(compiled.frames.length);
-	const frame = $derived(compiled.frames[state.frameIndex]);
+	const frame = $derived(compiled.frames[flow.frameIndex]);
 	const primaryHop = $derived(frame?.hops[0]);
 	const titleOf = (id: string) => model.elements.find((e) => e.id === id)?.title ?? id;
 	const enfOf = (id: string | undefined) => (id ? profile.enforcement[id] : undefined);
 </script>
 
 <section class="flow" class:compact aria-label="Sequence flow player" aria-live="polite">
-	<div class="row top">
+	<!-- Top header: sequence picker, inline ALT branch pills, and close -->
+	<div class="row header">
 		<div class="left-group">
 			<span class="tag">FLOW</span>
 			{#if sequences.length > 1}
 				<select
 					class="seq-select"
 					aria-label="Sequence"
-					value={state.sequenceId}
+					value={flow.sequenceId}
 					onchange={(e) => onselectsequence(e.currentTarget.value)}
 				>
 					{#each sequences as seq (seq.id)}
@@ -65,53 +99,23 @@
 			{:else}
 				<strong class="seq-title">{compiled.sequence.title}</strong>
 			{/if}
-			<span class="counter">{total ? state.frameIndex + 1 : 0} / {total}</span>
-		</div>
-
-		<div class="controls">
-			<button onclick={() => onstep(-1)} disabled={state.frameIndex <= 0} aria-label="Previous step" title="Previous step (←)">◀</button>
-			<button class="play" onclick={ontoggleplay} disabled={total === 0} aria-label={state.playing ? 'Pause' : 'Play'} title="Play / Pause (Space)">
-				{state.playing ? '⏸ Pause' : '▶ Play'}
-			</button>
-			<button onclick={() => onstep(1)} disabled={state.frameIndex >= total - 1} aria-label="Next step" title="Next step (→)">▶</button>
-			<button class="subtle" onclick={onspeed} title="Playback speed">{state.speed}×</button>
-			{#if ontoggleseqwindow}
-				<button
-					class="subtle"
-					class:on={seqWindowOpen}
-					onclick={ontoggleseqwindow}
-					title={seqWindowOpen ? 'Hide companion sequence window' : 'Show synchronized sequence diagram alongside C4'}
-				>
-					⇅ Sequence
-				</button>
+			{#if compiled.altGroups.length}
+				{#each compiled.altGroups as grp (grp.key)}
+					<div class="branch-group" role="group" aria-label="Branch selection">
+						<span class="branch-lbl">ALT</span>
+						{#each grp.options as opt, i (i)}
+							<button class="branch-btn" class:on={grp.selected === i} onclick={() => onbranch(grp.key, i)}>
+								{opt}
+							</button>
+						{/each}
+					</div>
+				{/each}
 			{/if}
-			{#if !compact}
-				<button class="subtle" class:on={state.followCamera} onclick={ontogglefollow} title="Follow active step with camera">
-					Follow
-				</button>
-				<button class="subtle" onclick={() => onopensequence(state.sequenceId)} title="Open full sequence tab">
-					Full ↗
-				</button>
-			{/if}
-			<button class="close" onclick={onclose} aria-label="Close flow player" title="Close flow (Esc)">×</button>
 		</div>
+		<button class="close" onclick={onclose} aria-label="Close flow player" title="Close flow (Esc)">×</button>
 	</div>
 
-	{#if compiled.altGroups.length}
-		<div class="row branches">
-			{#each compiled.altGroups as grp (grp.key)}
-				<div class="branch-group" role="group" aria-label="Branch selection">
-					<span class="branch-lbl">ALT</span>
-					{#each grp.options as opt, i (i)}
-						<button class="branch-btn" class:on={grp.selected === i} onclick={() => onbranch(grp.key, i)}>
-							{opt}
-						</button>
-					{/each}
-				</div>
-			{/each}
-		</div>
-	{/if}
-
+	<!-- Variable-height step details grow UPWARD above the locked bottom controls -->
 	{#if frame}
 		<div class="row detail">
 			{#if frame.context.length}
@@ -157,13 +161,14 @@
 		</div>
 	{/if}
 
+	<!-- Timeline scrubber -->
 	{#if total > 1}
 		<div class="scrubber" role="group" aria-label="Sequence timeline">
 			{#each compiled.frames as f (f.index)}
 				<button
 					class="tick"
-					class:active={f.index === state.frameIndex}
-					class:done={f.index < state.frameIndex}
+					class:active={f.index === flow.frameIndex}
+					class:done={f.index < flow.frameIndex}
 					onclick={() => ongoto(f.index)}
 					aria-label="Step {f.index + 1}"
 					title={f.hops[0]?.resolved.label ?? f.note?.text ?? `Step ${f.index + 1}`}
@@ -171,6 +176,90 @@
 			{/each}
 		</div>
 	{/if}
+
+	<!-- Locked bottom transport bar: anchored to bottom edge so Play & Prev/Next never shift -->
+	<div class="row transport">
+		<div class="transport-main">
+			<button
+				class="step-btn"
+				onclick={() => onstep(-1)}
+				disabled={flow.frameIndex <= 0}
+				aria-label="Previous step"
+				title="Previous step (←)"
+			>◀</button>
+			<button
+				class="play"
+				onclick={ontoggleplay}
+				disabled={total === 0}
+				aria-label={flow.playing ? 'Pause' : 'Play'}
+				title="Play / Pause (Space)"
+			>
+				{flow.playing ? '⏸ Pause' : '▶ Play'}
+			</button>
+			<button
+				class="step-btn"
+				onclick={() => onstep(1)}
+				disabled={flow.frameIndex >= total - 1}
+				aria-label="Next step"
+				title="Next step (→)"
+			>▶</button>
+			<span class="counter">{total ? flow.frameIndex + 1 : 0} / {total}</span>
+
+			<div class="speed-wrap" bind:this={speedWrapEl}>
+				<button
+					class="subtle speed-trigger"
+					aria-haspopup="menu"
+					aria-expanded={speedOpen}
+					title="Playback speed ({(frameDurationMs(flow.speed) / 1000).toFixed(1)}s per step)"
+					onclick={() => (speedOpen = !speedOpen)}
+				>
+					<span>{flow.speed}×</span>
+					<span class="caret" aria-hidden="true">▴</span>
+				</button>
+				{#if speedOpen}
+					<div class="speed-menu" role="menu" aria-label="Playback speed options">
+						{#each FLOW_SPEEDS as spd (spd)}
+							<button
+								role="menuitemradio"
+								aria-checked={flow.speed === spd}
+								class="speed-opt"
+								class:on={flow.speed === spd}
+								onclick={() => {
+									onspeed(spd);
+									speedOpen = false;
+								}}
+							>
+								<span class="spd-val">{spd}×</span>
+								<span class="spd-lbl">{SPEED_LABELS[spd]}</span>
+								<span class="spd-sec">{(frameDurationMs(spd) / 1000).toFixed(1)}s</span>
+							</button>
+						{/each}
+					</div>
+				{/if}
+			</div>
+		</div>
+
+		<div class="transport-extra">
+			{#if ontoggleseqwindow}
+				<button
+					class="subtle"
+					class:on={seqWindowOpen}
+					onclick={ontoggleseqwindow}
+					title={seqWindowOpen ? 'Hide companion sequence panel' : 'Show synchronized sequence diagram alongside C4'}
+				>
+					⇅ Sequence
+				</button>
+			{/if}
+			{#if !compact}
+				<button class="subtle" class:on={flow.followCamera} onclick={ontogglefollow} title="Follow active step with camera">
+					Follow
+				</button>
+				<button class="subtle" onclick={() => onopensequence(flow.sequenceId)} title="Open full sequence tab">
+					Full ↗
+				</button>
+			{/if}
+		</div>
+	</div>
 </section>
 
 <style>
@@ -186,7 +275,7 @@
 		border-left: 4px solid #2563eb;
 		border-radius: 6px;
 		box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
-		padding: 10px 12px;
+		padding: 9px 12px;
 		display: flex;
 		flex-direction: column;
 		gap: 7px;
@@ -208,15 +297,16 @@
 		gap: 8px;
 		flex-wrap: wrap;
 	}
-	.top {
+	.header {
 		justify-content: space-between;
+		gap: 6px;
 	}
-	.left-group,
-	.controls {
+	.left-group {
 		display: flex;
 		align-items: center;
 		gap: 6px;
 		flex-wrap: wrap;
+		min-width: 0;
 	}
 	.tag {
 		font-size: 10px;
@@ -240,7 +330,26 @@
 		background: #fff;
 		color: #0f172a;
 	}
+	.transport {
+		justify-content: space-between;
+		padding-top: 4px;
+		border-top: 1px solid #f1f5f9;
+		flex-wrap: nowrap;
+		gap: 8px;
+	}
+	.flow.compact .transport {
+		flex-wrap: wrap;
+	}
+	.transport-main,
+	.transport-extra {
+		display: flex;
+		align-items: center;
+		gap: 6px;
+		flex-wrap: nowrap;
+	}
 	.counter {
+		min-width: 44px;
+		text-align: center;
 		font-size: 11.5px;
 		color: #64748b;
 		font-variant-numeric: tabular-nums;
@@ -260,21 +369,99 @@
 		opacity: 0.4;
 		cursor: default;
 	}
+	.step-btn {
+		width: 30px;
+		padding: 3px 0;
+		text-align: center;
+		flex: 0 0 30px;
+	}
 	.play {
 		background: #2563eb;
 		border-color: #2563eb;
 		color: #fff;
 		font-weight: 600;
-		min-width: 72px;
+		width: 78px;
+		flex: 0 0 78px;
+		text-align: center;
+		padding: 3px 0;
 	}
 	.subtle {
 		color: #475569;
+		white-space: nowrap;
 	}
 	.subtle.on {
 		background: #eff6ff;
 		border-color: #2563eb;
 		color: #1d4ed8;
 		font-weight: 600;
+	}
+	.speed-wrap {
+		position: relative;
+		flex: 0 0 auto;
+	}
+	.speed-trigger {
+		display: inline-flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: 4px;
+		min-width: 62px;
+		font-variant-numeric: tabular-nums;
+	}
+	.speed-trigger .caret {
+		font-size: 9px;
+		color: #64748b;
+	}
+	.speed-menu {
+		position: absolute;
+		left: 0;
+		bottom: calc(100% + 6px);
+		min-width: 176px;
+		background: #fff;
+		border: 1px solid #cbd5e1;
+		border-radius: 6px;
+		box-shadow: 0 10px 26px rgba(15, 23, 42, 0.16);
+		padding: 4px;
+		display: flex;
+		flex-direction: column;
+		gap: 2px;
+		z-index: 20;
+	}
+	.speed-opt {
+		display: grid;
+		grid-template-columns: 42px 1fr auto;
+		align-items: center;
+		gap: 6px;
+		border: 0;
+		border-radius: 4px;
+		padding: 5px 8px;
+		text-align: left;
+		background: transparent;
+		color: #0f172a;
+		font-size: 12px;
+	}
+	.speed-opt:hover {
+		background: #f1f5f9;
+	}
+	.speed-opt.on {
+		background: #eff6ff;
+		color: #1d4ed8;
+		font-weight: 600;
+	}
+	.spd-val {
+		font-variant-numeric: tabular-nums;
+		font-weight: 600;
+	}
+	.spd-lbl {
+		color: #475569;
+		font-size: 11.5px;
+	}
+	.speed-opt.on .spd-lbl {
+		color: #1d4ed8;
+	}
+	.spd-sec {
+		font-size: 10.5px;
+		color: #94a3b8;
+		font-variant-numeric: tabular-nums;
 	}
 	.close {
 		border: 0;
@@ -283,9 +470,6 @@
 		font-size: 18px;
 		line-height: 1;
 		padding: 2px 6px;
-	}
-	.branches {
-		gap: 10px;
 	}
 	.branch-group {
 		display: inline-flex;
@@ -300,8 +484,8 @@
 		color: #64748b;
 	}
 	.branch-btn {
-		font-size: 11.5px;
-		padding: 2px 7px;
+		font-size: 11px;
+		padding: 1px 7px;
 		border-radius: 999px;
 		color: #334155;
 	}
@@ -344,11 +528,12 @@
 		font-size: 12px;
 	}
 	.data {
+		font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 		background: #f1f5f9;
 		border: 1px solid #cbd5e1;
 		border-radius: 3px;
 		padding: 1px 6px;
-		font-size: 11.5px;
+		font-size: 11px;
 		color: #334155;
 	}
 	.enf {
@@ -387,6 +572,7 @@
 		border: 0;
 		border-radius: 999px;
 		background: #e2e8f0;
+		cursor: pointer;
 	}
 	.tick.done {
 		background: #93c5fd;
