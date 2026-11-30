@@ -1,12 +1,20 @@
 <script lang="ts">
 	import type { SequenceDiagram } from '../render/sequence.js';
+	import type { CompiledPlayback } from './sequence-player.js';
 	import SequenceCanvas from './SequenceCanvas.svelte';
+	import SequenceFocusView from './SequenceFocusView.svelte';
+	import SequenceFeedView from './SequenceFeedView.svelte';
 
 	export type SequenceWindowMode = 'floating' | 'docked' | 'minimized';
+	export type SequenceRenderMode = 'focus' | 'feed' | 'overview';
 
 	let {
 		diagram,
+		compiled,
+		frameIndex = 0,
+		progress = 1,
 		mode = 'floating',
+		renderMode = 'focus',
 		compact = false,
 		activeKeys = [],
 		branchChoices,
@@ -18,11 +26,16 @@
 		onhoverparticipant,
 		onbranch,
 		onmode,
+		onrendermode,
 		onexpandtab,
 		onclose
 	}: {
 		diagram: SequenceDiagram;
+		compiled: CompiledPlayback;
+		frameIndex?: number;
+		progress?: number;
 		mode?: SequenceWindowMode;
+		renderMode?: SequenceRenderMode;
 		compact?: boolean;
 		activeKeys?: string[];
 		branchChoices?: Record<string, number>;
@@ -34,6 +47,7 @@
 		onhoverparticipant?: (elId: string | undefined) => void;
 		onbranch?: (blockKey: string, branchIndex: number) => void;
 		onmode: (next: SequenceWindowMode) => void;
+		onrendermode: (next: SequenceRenderMode) => void;
 		onexpandtab: () => void;
 		onclose: () => void;
 	} = $props();
@@ -42,12 +56,12 @@
 	let seqCanvas: SequenceCanvas | undefined = $state();
 	let zoom = $state(1);
 
-	// Floating geometry (relative to parent canvas container)
+	// Floating & docked geometry
 	const MIN_W = 320;
-	const MIN_H = 220;
+	const MIN_H = 240;
 	let initialized = $state(false);
-	let box = $state({ x: 16, y: 14, width: 480, height: 360 });
-	let dockedWidth = $state(460);
+	let box = $state({ x: 16, y: 14, width: 500, height: 400 });
+	let dockedWidth = $state(480);
 
 	function hostSize(): { width: number; height: number } {
 		const p = winEl?.parentElement;
@@ -72,17 +86,17 @@
 	$effect(() => {
 		if (mode !== 'floating' || compact || !winEl || initialized) return;
 		const host = hostSize();
-		const width = Math.min(500, Math.max(MIN_W, Math.round(host.width * 0.44)));
-		const height = Math.min(390, Math.max(MIN_H, Math.round(host.height * 0.54)));
+		const width = Math.min(520, Math.max(MIN_W, Math.round(host.width * 0.45)));
+		const height = Math.min(430, Math.max(MIN_H, Math.round(host.height * 0.58)));
 		box = clampBox({ x: host.width - width - 14, y: 14, width, height });
 		initialized = true;
 	});
 
-	// Fit diagram cleanly when switching sequence, mode, or first opening
+	// Fit Overview SVG cleanly when switching sequence, mode, or entering overview
 	let lastFitSig = '';
 	$effect(() => {
-		const sig = `${diagram.sequence.id}|${mode}|${compact}`;
-		if (mode === 'minimized' || !seqCanvas || sig === lastFitSig) return;
+		const sig = `${diagram.sequence.id}|${mode}|${renderMode}|${compact}`;
+		if (mode === 'minimized' || renderMode !== 'overview' || !seqCanvas || sig === lastFitSig) return;
 		lastFitSig = sig;
 		requestAnimationFrame(() => {
 			seqCanvas?.fit();
@@ -90,10 +104,10 @@
 		});
 	});
 
-	// Follow active playhead message smoothly inside the sequence window
+	// Follow active playhead message in Overview SVG mode
 	$effect(() => {
 		const first = activeKeys[0];
-		if (mode === 'minimized' || !first || !seqCanvas) return;
+		if (mode === 'minimized' || renderMode !== 'overview' || !first || !seqCanvas) return;
 		requestAnimationFrame(() => seqCanvas?.ensureMessageVisible(first, true));
 	});
 
@@ -177,7 +191,7 @@
 		const origW = dockedWidth;
 		const onMove = (ev: PointerEvent) => {
 			const dx = startX - ev.clientX;
-			const maxW = Math.max(MIN_W, Math.round(window.innerWidth * 0.62));
+			const maxW = Math.max(MIN_W, Math.round(window.innerWidth * 0.65));
 			dockedWidth = Math.max(MIN_W, Math.min(maxW, origW + dx));
 		};
 		const onUp = () => {
@@ -191,7 +205,7 @@
 		target.addEventListener('pointercancel', onUp);
 	}
 
-	function handleSelect(id: string | undefined) {
+	function handleOverviewSelect(id: string | undefined) {
 		if (!id) return;
 		if (diagram.messages.some((m) => m.key === id)) {
 			onselectmessage(id);
@@ -205,7 +219,7 @@
 
 {#if mode === 'minimized'}
 	<div class="mini-pill" role="region" aria-label="Minimized sequence window">
-		<button class="restore" onclick={() => onmode('floating')} title="Show sequence diagram window">
+		<button class="restore" onclick={() => onmode('docked')} title="Show sequence diagram">
 			<span class="glyph" aria-hidden="true">⇅</span>
 			<span class="name">{diagram.sequence.title}</span>
 			{#if stepLabel}<span class="step">{stepLabel}</span>{/if}
@@ -241,7 +255,7 @@
 			class="hdr"
 			class:draggable={mode === 'floating' && !compact}
 			onpointerdown={startDrag}
-			ondblclick={() => seqCanvas?.fit()}
+			ondblclick={() => renderMode === 'overview' && seqCanvas?.fit()}
 		>
 			<div class="title-wrap">
 				<span class="glyph" aria-hidden="true">⇅</span>
@@ -249,9 +263,36 @@
 				{#if stepLabel}<span class="step">{stepLabel}</span>{/if}
 			</div>
 			<div class="actions">
-				<button class="icon-btn" onclick={() => seqCanvas?.zoomBy(1 / 1.25)} aria-label="Zoom out sequence" title="Zoom out">−</button>
-				<button class="icon-btn" onclick={() => seqCanvas?.zoomBy(1.25)} aria-label="Zoom in sequence" title="Zoom in">+</button>
-				<button class="txt-btn" onclick={() => seqCanvas?.fit()} title="Fit sequence width">Fit</button>
+				<div class="mode-seg" role="tablist" aria-label="Sequence view mode">
+					<button
+						role="tab"
+						aria-selected={renderMode === 'focus'}
+						class:on={renderMode === 'focus'}
+						title="Accordion focus: pinned headers, active participants expanded, live synced arrows"
+						onclick={() => onrendermode('focus')}
+					>Focus</button>
+					<button
+						role="tab"
+						aria-selected={renderMode === 'feed'}
+						class:on={renderMode === 'feed'}
+						title="Call-stack feed: pinned 2-actor stage and indented step stream"
+						onclick={() => onrendermode('feed')}
+					>Feed</button>
+					<button
+						role="tab"
+						aria-selected={renderMode === 'overview'}
+						class:on={renderMode === 'overview'}
+						title="Full 2D sequence diagram overview (pan & zoom)"
+						onclick={() => onrendermode('overview')}
+					>Full</button>
+				</div>
+
+				{#if renderMode === 'overview'}
+					<button class="icon-btn" onclick={() => seqCanvas?.zoomBy(1 / 1.25)} aria-label="Zoom out sequence" title="Zoom out">−</button>
+					<button class="icon-btn" onclick={() => seqCanvas?.zoomBy(1.25)} aria-label="Zoom in sequence" title="Zoom in">+</button>
+					<button class="txt-btn" onclick={() => seqCanvas?.fit()} title="Fit sequence width">Fit</button>
+				{/if}
+
 				{#if !compact}
 					{#if mode === 'floating'}
 						<button class="txt-btn" onclick={() => onmode('docked')} title="Dock beside C4 diagram (split view)">Dock</button>
@@ -266,20 +307,47 @@
 		</header>
 
 		<div class="canvas-body">
-			<SequenceCanvas
-				bind:this={seqCanvas}
-				bind:zoom
-				{diagram}
-				{activeKeys}
-				{branchChoices}
-				{selected}
-				{crossHighlightElementId}
-				fitMode="width"
-				onselect={handleSelect}
-				{onhoverparticipant}
-				{onbranch}
-			/>
-			<div class="hint">Click any step to jump · drag header to move</div>
+			{#if renderMode === 'focus'}
+				<SequenceFocusView
+					{diagram}
+					{compiled}
+					{frameIndex}
+					{progress}
+					{branchChoices}
+					{crossHighlightElementId}
+					{onselectmessage}
+					{onselectparticipant}
+					{onhoverparticipant}
+					{onbranch}
+				/>
+			{:else if renderMode === 'feed'}
+				<SequenceFeedView
+					{diagram}
+					{compiled}
+					{frameIndex}
+					{progress}
+					{branchChoices}
+					{crossHighlightElementId}
+					{onselectmessage}
+					{onselectparticipant}
+					{onhoverparticipant}
+					{onbranch}
+				/>
+			{:else}
+				<SequenceCanvas
+					bind:this={seqCanvas}
+					bind:zoom
+					{diagram}
+					{activeKeys}
+					{branchChoices}
+					{selected}
+					{crossHighlightElementId}
+					fitMode="width"
+					onselect={handleOverviewSelect}
+					{onhoverparticipant}
+					{onbranch}
+				/>
+			{/if}
 		</div>
 
 		{#if mode === 'floating' && !compact}
@@ -371,11 +439,12 @@
 		display: flex;
 		align-items: center;
 		justify-content: space-between;
-		gap: 8px;
+		gap: 6px;
 		padding: 6px 8px 6px 10px;
 		background: #f8fafc;
 		border-bottom: 1px solid #e2e8f0;
 		user-select: none;
+		flex-wrap: wrap;
 	}
 	.hdr.draggable {
 		cursor: grab;
@@ -400,6 +469,7 @@
 		white-space: nowrap;
 		overflow: hidden;
 		text-overflow: ellipsis;
+		max-width: 160px;
 	}
 	.step {
 		flex: 0 0 auto;
@@ -415,8 +485,39 @@
 	.actions {
 		display: flex;
 		align-items: center;
-		gap: 3px;
+		gap: 4px;
 		flex-shrink: 0;
+		flex-wrap: wrap;
+	}
+	.mode-seg {
+		display: inline-flex;
+		margin-right: 2px;
+	}
+	.mode-seg button {
+		font: inherit;
+		font-size: 11px;
+		font-weight: 500;
+		padding: 2px 7px;
+		border: 1px solid #cbd5e1;
+		background: #fff;
+		color: #475569;
+		cursor: pointer;
+		margin-left: -1px;
+		line-height: 1.3;
+	}
+	.mode-seg button:first-child {
+		margin-left: 0;
+		border-radius: 4px 0 0 4px;
+	}
+	.mode-seg button:last-child {
+		border-radius: 0 4px 4px 0;
+	}
+	.mode-seg button.on {
+		background: #0f172a;
+		border-color: #0f172a;
+		color: #fff;
+		font-weight: 600;
+		z-index: 1;
 	}
 	.icon-btn,
 	.txt-btn {
@@ -448,18 +549,6 @@
 		flex: 1;
 		min-height: 0;
 		background: #fff;
-	}
-	.hint {
-		position: absolute;
-		left: 8px;
-		bottom: 6px;
-		pointer-events: none;
-		font-size: 10px;
-		color: #64748b;
-		background: rgba(255, 255, 255, 0.88);
-		padding: 2px 6px;
-		border-radius: 3px;
-		border: 1px solid #e2e8f0;
 	}
 	.resize-e {
 		position: absolute;

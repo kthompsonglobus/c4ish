@@ -10,7 +10,7 @@
 	import DiagramCanvas, { type FlowOverlay } from './DiagramCanvas.svelte';
 	import SequenceCanvas from './SequenceCanvas.svelte';
 	import SequencePanel from './SequencePanel.svelte';
-	import SequenceWindow, { type SequenceWindowMode } from './SequenceWindow.svelte';
+	import SequenceWindow, { type SequenceRenderMode, type SequenceWindowMode } from './SequenceWindow.svelte';
 	import FlowPlayer from './FlowPlayer.svelte';
 	import LegendPanel from './LegendPanel.svelte';
 	import Panel from './Panel.svelte';
@@ -70,6 +70,7 @@
 	let flowState: FlowState | undefined = $state();
 	let flowProgress = $state(1);
 	let flowSeqMode: 'closed' | SequenceWindowMode = $state('closed');
+	let flowSeqRenderMode: SequenceRenderMode = $state('focus');
 	let flowHoveredParticipant: string | undefined = $state();
 	let lastFlowSig = '';
 	let hashPending = typeof location !== 'undefined' && location.hash.includes('tour=') || (typeof location !== 'undefined' && location.hash.includes('step='));
@@ -467,7 +468,15 @@
 		flowState = { ...initialFlowState(id), playing: true };
 		flowProgress = 0;
 		if (!compact && flowSeqMode === 'closed') {
-			flowSeqMode = 'floating';
+			flowSeqMode = 'docked';
+			leftCollapsed = true;
+		}
+	}
+
+	function setFlowSeqMode(next: 'closed' | SequenceWindowMode) {
+		flowSeqMode = next;
+		if (!compact && next === 'docked') {
+			leftCollapsed = true;
 		}
 	}
 
@@ -1054,7 +1063,11 @@
 					{#if flowSeqDiagram && flowSeqMode !== 'closed' && (compact || flowSeqMode !== 'docked')}
 						<SequenceWindow
 							diagram={flowSeqDiagram}
+							compiled={compiledFlow}
+							frameIndex={flowState.frameIndex}
+							progress={flowProgress}
 							mode={compact ? 'floating' : flowSeqMode}
+							renderMode={flowSeqRenderMode}
 							{compact}
 							activeKeys={flowActiveKeys}
 							branchChoices={flowState.branchChoices}
@@ -1079,9 +1092,10 @@
 									branchChoices: { ...flowState.branchChoices, [blockKey]: branchIndex }
 								};
 							}}
-							onmode={(next) => (flowSeqMode = next)}
+							onmode={(next) => setFlowSeqMode(next)}
+							onrendermode={(next) => (flowSeqRenderMode = next)}
 							onexpandtab={() => flowState && openSequenceTab(flowState.sequenceId)}
-							onclose={() => (flowSeqMode = 'closed')}
+							onclose={() => setFlowSeqMode('closed')}
 						/>
 					{/if}
 					<FlowPlayer
@@ -1137,7 +1151,7 @@
 							flowState = { ...flowState, followCamera: !flowState.followCamera };
 						}}
 						ontoggleseqwindow={() => {
-							flowSeqMode = flowSeqMode === 'closed' ? 'floating' : 'closed';
+							setFlowSeqMode(flowSeqMode === 'closed' ? (compact ? 'floating' : 'docked') : 'closed');
 						}}
 						onopensequence={(id) => openSequenceTab(id)}
 						onclose={stopFlow}
@@ -1189,7 +1203,11 @@
 		{#if !compact && !activeSequence && flowState && compiledFlow && flowSeqDiagram && flowSeqMode === 'docked'}
 			<SequenceWindow
 				diagram={flowSeqDiagram}
+				compiled={compiledFlow}
+				frameIndex={flowState.frameIndex}
+				progress={flowProgress}
 				mode="docked"
+				renderMode={flowSeqRenderMode}
 				activeKeys={flowActiveKeys}
 				branchChoices={flowState.branchChoices}
 				crossHighlightElementId={filter.hover ?? filter.selected}
@@ -1213,9 +1231,10 @@
 						branchChoices: { ...flowState.branchChoices, [blockKey]: branchIndex }
 					};
 				}}
-				onmode={(next) => (flowSeqMode = next)}
+				onmode={(next) => setFlowSeqMode(next)}
+				onrendermode={(next) => (flowSeqRenderMode = next)}
 				onexpandtab={() => flowState && openSequenceTab(flowState.sequenceId)}
-				onclose={() => (flowSeqMode = 'closed')}
+				onclose={() => setFlowSeqMode('closed')}
 			/>
 		{/if}
 		{#if !compact && !rightCollapsed && hasRightContent}

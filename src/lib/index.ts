@@ -62,6 +62,23 @@ export {
 	type PlaybackOffView,
 	type VisitedEdgeBadge
 } from './viewer/sequence-player.js';
+export {
+	buildSequenceTimeline,
+	computeAccordionLayout,
+	type AccordionColumn,
+	type AccordionGroupLayout,
+	type AccordionLayout,
+	type AccordionRole,
+	type SequenceTimeline,
+	type TimelineBlockDividerRow,
+	type TimelineBlockHeaderRow,
+	type TimelineGroupSpan,
+	type TimelineItemState,
+	type TimelineMessageRow,
+	type TimelineNoteRow,
+	type TimelineParticipant,
+	type TimelineRow
+} from './viewer/sequence-timeline.js';
 export { exportTour, type TourExport } from './render/tour-export.js';
 export { diffModels, filterDiff, describeField, ASPECT_NAMES, type Aspect, type Difference, type FieldDifference, type ModelDiff, type ItemKind, type DeltaKind } from './model/diff.js';
 export { differenceModel, DIFFERENCE_TOUR } from './model/diff-tour.js';
