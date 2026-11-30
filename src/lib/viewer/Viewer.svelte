@@ -407,9 +407,10 @@
 		return () => cancelAnimationFrame(raf);
 	});
 
-	// Calmer camera follow for flow playback:
+	// Pan-only camera follow for flow playback:
 	// 1. Frame the entire flow bounding box once when a flow begins on a view.
-	// 2. On subsequent steps, only glide if the active hop falls outside the visible viewport.
+	// 2. While Follow is checked, smoothly pan to keep each active hop visible at the user's zoom
+	//    (zooming or panning never disables Follow; only unchecking Follow stops auto-panning).
 	$effect(() => {
 		const fs = flowState;
 		const comp = compiledFlow;
@@ -417,15 +418,19 @@
 		if (!fs || !comp || !d || activeSequence) return;
 		const sig = `${fs.sequenceId}|${d.scene.view.id}`;
 		const f = comp.frames[clampFrame(fs.frameIndex, comp.frames.length)];
+		const follow = fs.followCamera;
 		untrack(() => {
 			if (sig !== lastFlowSig) {
 				lastFlowSig = sig;
-				readerMoved = false;
 				canvas?.focusOn(comp.bounds ?? f?.bounds);
 				return;
 			}
-			if (fs.followCamera && !readerMoved && f?.bounds) {
-				canvas?.ensureVisible(f.bounds);
+			if (follow && f?.bounds) {
+				const primaryTo = f.hops[0]?.toId ?? f.hops[0]?.fromId ?? f.note?.targets[0];
+				const anchor = primaryTo
+					? (d.nodes.find((n) => n.id === primaryTo)?.rect ?? d.frames.find((fr) => fr.id === primaryTo)?.rect)
+					: undefined;
+				canvas?.ensureVisible(f.bounds, true, anchor);
 			}
 		});
 	});

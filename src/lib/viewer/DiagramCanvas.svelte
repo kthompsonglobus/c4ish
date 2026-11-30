@@ -98,40 +98,36 @@
 	}
 
 	/**
-	 * Calmly ensure `rect` is inside the visible viewport without jumping zoom on nearby hops.
-	 * If already comfortably visible, leaves the camera untouched; otherwise glides smoothly
-	 * (preserving current zoom when `rect` fits, zooming out only if needed).
+	 * Pan-only follow: ensures `rect` is inside the visible safe area above FlowPlayer
+	 * without EVER changing the user's zoom. If `rect` is wider/taller than the viewport
+	 * at the current zoom, centers on `anchor` (e.g. destination card) or `rect` center.
 	 */
-	export function ensureVisible(rect: Rect | undefined, animate = true) {
+	export function ensureVisible(rect: Rect | undefined, animate = true, anchor?: Rect) {
 		if (!viewport || !rect) return;
 		endDrag();
 		const port = sizeOf(stage ?? viewport);
-		const padX = 64;
-		const padTop = 56;
-		const padBottom = 140; // leave room for docked FlowPlayer
+		const padX = 56;
+		const padTop = 48;
+		const padBottom = 152; // leave room for bottom-docked FlowPlayer
 		const sx1 = (rect.x + PAD) * zoom + offset.x;
 		const sy1 = (rect.y + PAD) * zoom + offset.y;
 		const sx2 = (rect.x + rect.width + PAD) * zoom + offset.x;
 		const sy2 = (rect.y + rect.height + PAD) * zoom + offset.y;
-		const availW = Math.max(120, port.width - padX * 2);
-		const availH = Math.max(120, port.height - padTop - padBottom);
 		if (sx1 >= padX && sy1 >= padTop && sx2 <= port.width - padX && sy2 <= port.height - padBottom) {
 			return;
 		}
-		const target =
+		const availW = Math.max(120, port.width - padX * 2);
+		const availH = Math.max(120, port.height - padTop - padBottom);
+		const focus =
 			rect.width * zoom <= availW && rect.height * zoom <= availH
-				? {
-						zoom,
-						x: port.width / 2 - (rect.x + rect.width / 2 + PAD) * zoom,
-						y: (port.height - padBottom + padTop) / 2 - (rect.y + rect.height / 2 + PAD) * zoom
-					}
-				: fitRectCamera(
-						{ width: port.width, height: Math.max(180, port.height - 84) },
-						{ x: rect.x + PAD, y: rect.y + PAD, width: rect.width, height: rect.height },
-						56,
-						1.15
-					);
-		if (animate) animateTo(target, 420);
+				? rect
+				: (anchor ?? rect);
+		const target: Camera = {
+			zoom,
+			x: port.width / 2 - (focus.x + focus.width / 2 + PAD) * zoom,
+			y: (port.height - padBottom + padTop) / 2 - (focus.y + focus.height / 2 + PAD) * zoom
+		};
+		if (animate) animateTo(target, 380);
 		else setCamera(target);
 	}
 
