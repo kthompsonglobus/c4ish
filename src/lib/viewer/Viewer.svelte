@@ -28,34 +28,54 @@
 		type FlowState
 	} from './sequence-player.js';
 	import { classify, initialState, isHighlighted, itemKeys, toggleHighlight, type FilterState, type ViewerExample } from './state.js';
+	import {
+		buildStandaloneHtml,
+		injectStandaloneHtml,
+		resolveViewerInit,
+		STANDALONE_DATA_MARKER,
+		STANDALONE_SCRIPT_ID,
+		STANDALONE_STYLE_ID,
+		standaloneFilename,
+		standaloneTitle,
+		type ViewerInitialData
+	} from './standalone.js';
 
-	let { examples = [] }: { examples?: ViewerExample[] } = $props();
+	let {
+		examples = [],
+		initial,
+		standaloneTemplateUrl
+	}: {
+		examples?: ViewerExample[];
+		initial?: ViewerInitialData;
+		standaloneTemplateUrl?: string;
+	} = $props();
 
 	// Deep links: ?example=<id>&view=<id>&select=<id>&highlight=<key,key>&only=changes
-	const params = typeof location === 'undefined' ? new URLSearchParams() : new URLSearchParams(location.search);
 	// Served models (c4ish view): ?src=<model url>[&profile=<url>][&live=<server-sent events url>][&name=<label>]
-	const src = params.get('src');
-	const first = src ? undefined : untrack(() => examples.find((x) => x.id === params.get('example')) ?? examples[0]);
+	const params = typeof location === 'undefined' ? new URLSearchParams() : new URLSearchParams(location.search);
+	const init = untrack(() => resolveViewerInit(params, typeof location === 'undefined' ? '' : location.hash, initial, examples));
+	const src = init.src;
 	let pending: FilterState | undefined = {
 		...initialState(),
 		highlight: (params.get('highlight') ?? '').split(',').filter(Boolean),
 		onlyChanges: params.get('only') === 'changes',
 		selected: params.get('select') ?? undefined
 	};
-	let modelJson: unknown = $state(first?.model);
-	let profileJson: unknown = $state(first?.profile);
-	let sourceName = $state(first?.label ?? params.get('name') ?? src ?? '');
+	let modelJson: unknown = $state(init.model);
+	let profileJson: unknown = $state(init.profile);
+	let sourceName = $state(init.sourceName);
 	/** Set by a live reload: keep the reader's view, selection, tour step and camera. */
 	let reloading = false;
-	let exampleId = $state(first?.id ?? '');
-	let viewId: string | undefined = $state(params.get('view') ?? undefined);
+	let exampleId = $state(init.exampleId);
+	let viewId: string | undefined = $state(init.viewId);
 	/** Active sequence tab id; when set, the sequence diagram is shown instead of a C4 view. */
-	let sequenceId: string | undefined = $state(params.get('sequence') ?? undefined);
-	let pendingFlowId: string | undefined = params.get('flow') ?? undefined;
+	let sequenceId: string | undefined = $state(init.sequenceId);
+	let pendingFlowId: string | undefined = init.flowId;
 	let diagram: Diagram | undefined = $state.raw();
 	let seqDiagram: SequenceDiagram | undefined = $state.raw();
 	let diagnostics: Diagnostic[] = $state([]);
 	let error = $state('');
+	let exportingHtml = $state(false);
 	let filter: FilterState = $state(initialState());
 	let seqHighlight: string[] = $state([]);
 	let seqSelected: string | undefined = $state();
@@ -72,7 +92,7 @@
 	let flowSeqRenderMode: SequenceRenderMode = $state('focus');
 	let flowHoveredParticipant: string | undefined = $state();
 	let lastFlowSig = '';
-	let hashPending = typeof location !== 'undefined' && location.hash.includes('tour=') || (typeof location !== 'undefined' && location.hash.includes('step='));
+	let pendingTour: { tour?: string; step?: string } | undefined = init.initialTour;
 
 	// The compact layout (DECISIONS 64): below this width there is no room beside the diagram for the
 	// two columns. They float over it, one sheet at a time, and start closed.
@@ -311,13 +331,14 @@
 		return () => es.close();
 	});
 
-	// a deep link (#tour=…&step=…) starts the tour once the model is loaded
+	// a deep link (#tour=…&step=…) or embedded initial tour starts once the model is loaded
 	$effect(() => {
 		const m = checked?.model;
-		if (!m || !hashPending) return;
-		hashPending = false;
-		const ts = tourFromHash(location.hash, m.tours ?? []);
-		if (ts) untrack(() => applyStep(ts));
+		if (!m || !pendingTour) return;
+		const pt = pendingTour;
+		pendingTour = undefined;
+		const t = pt.tour ? (m.tours ?? []).find((x) => x.id === pt.tour) : m.tours?.[0];
+		if (t) untrack(() => applyStep(startTour(t, pt.step)));
 	});
 
 	$effect(() => {
@@ -532,6 +553,15 @@
 		viewId = id;
 	}
 
+	/** Update the URL without throwing in sandboxed iframes or strict file:// origins. */
+	function replaceUrl(url: string) {
+		try {
+			history.replaceState(null, '', url);
+		} catch {
+			/* ignore when replaceState is restricted */
+		}
+	}
+
 	/** Show a tour step: switch view if needed, apply its filter state, glide the camera to it. */
 	function applyStep(next: TourState) {
 		const res = checked;
@@ -548,7 +578,7 @@
 		picked = false;
 		const f = stepFilter(res.model, res.profile, cs.step);
 		const hash = tourHash(cs.tour.id, cs.step.id);
-		if (location.hash !== hash) history.replaceState(null, '', hash);
+		if (location.hash !== hash) replaceUrl(hash);
 		if (diagram && diagram.scene.view.id === cs.step.view && viewId === cs.step.view) {
 			const d = diagram;
 			const bounds = stepBounds(d, f);
@@ -581,7 +611,7 @@
 	function exitTour() {
 		tourState = undefined;
 		filter = initialState();
-		if (location.hash) history.replaceState(null, '', location.pathname + location.search);
+		if (location.hash) replaceUrl(location.pathname + location.search);
 		afterLayout(fitView);
 	}
 
@@ -688,27 +718,73 @@
 		}
 	}
 
+	function downloadBlob(content: string, type: string, filename: string) {
+		const url = URL.createObjectURL(new Blob([content], { type }));
+		const a = document.createElement('a');
+		a.href = url;
+		a.download = filename;
+		a.click();
+		URL.revokeObjectURL(url);
+	}
+
 	async function exportSvg() {
 		const res = checked;
 		if (!res?.model || !res.profile) return;
 		if (activeSequence && seqDiagram) {
 			const r = renderSequence(res.model as Model, res.profile as Profile, { sequence: activeSequence.id });
-			const url = URL.createObjectURL(new Blob([r.svg], { type: 'image/svg+xml' }));
-			const a = document.createElement('a');
-			a.href = url;
-			a.download = `${res.model.id ?? 'diagram'}-seq-${activeSequence.id}.svg`;
-			a.click();
-			URL.revokeObjectURL(url);
+			downloadBlob(r.svg, 'image/svg+xml', `${res.model.id ?? 'diagram'}-seq-${activeSequence.id}.svg`);
 			return;
 		}
 		if (!diagram) return;
 		const r = await renderView(res.model as Model, res.profile as Profile, { view: diagram.scene.view.id });
-		const url = URL.createObjectURL(new Blob([r.svg], { type: 'image/svg+xml' }));
-		const a = document.createElement('a');
-		a.href = url;
-		a.download = `${diagram.scene.model.id ?? 'diagram'}-${diagram.scene.view.id}.svg`;
-		a.click();
-		URL.revokeObjectURL(url);
+		downloadBlob(r.svg, 'image/svg+xml', `${diagram.scene.model.id ?? 'diagram'}-${diagram.scene.view.id}.svg`);
+	}
+
+	async function exportHtml() {
+		if (!modelJson || exportingHtml) return;
+		exportingHtml = true;
+		try {
+			const payload: ViewerInitialData = {
+				model: modelJson,
+				...(profileJson !== undefined ? { profile: profileJson } : {}),
+				...(sourceName ? { name: sourceName } : {}),
+				...(active && tourState
+					? { tour: active.tour.id, step: active.step.id }
+					: flowState
+						? { flow: flowState.sequenceId }
+						: activeSequence
+							? { sequence: activeSequence.id }
+							: diagram?.scene.view.id
+								? { view: diagram.scene.view.id }
+								: {})
+			};
+			const title = standaloneTitle(modelJson, sourceName);
+			const styleEl = document.getElementById(STANDALONE_STYLE_ID);
+			const scriptEl = document.getElementById(STANDALONE_SCRIPT_ID);
+			let html: string;
+			if (styleEl && scriptEl) {
+				html = buildStandaloneHtml({
+					style: styleEl.textContent ?? '',
+					script: scriptEl.textContent ?? '',
+					payload,
+					title
+				});
+			} else {
+				const templateUrl = standaloneTemplateUrl ?? new URL('../standalone.html', location.href).href;
+				const r = await fetch(templateUrl, { cache: 'no-store' });
+				if (!r.ok) throw new Error(`standalone viewer template not available (${r.status} ${r.statusText}); run pnpm build first`);
+				const template = await r.text();
+				if (!template.includes(STANDALONE_DATA_MARKER)) {
+					throw new Error('standalone viewer template not available; run pnpm build first');
+				}
+				html = injectStandaloneHtml(template, payload, title);
+			}
+			downloadBlob(html, 'text/html; charset=utf-8', standaloneFilename(modelJson, sourceName));
+		} catch (e) {
+			error = e instanceof Error ? e.message : String(e);
+		} finally {
+			exportingHtml = false;
+		}
 	}
 </script>
 
@@ -849,6 +925,7 @@
 
 {#snippet exportButton()}
 	<button onclick={exportSvg} disabled={activeSequence ? !seqDiagram : !diagram}>Export SVG</button>
+	<button onclick={exportHtml} disabled={!modelJson || exportingHtml} title="Download a self-contained interactive HTML file">Export HTML</button>
 {/snippet}
 
 {#snippet tourCard(cs: NonNullable<ReturnType<typeof currentStep>>, state: TourState, floating: boolean)}

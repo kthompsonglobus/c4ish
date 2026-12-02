@@ -7,6 +7,7 @@ A short reference for whoever writes a model: an agent or an engineer. It covers
 ```bash
 c4ish validate plan.c4ish.json --strict   # schema, references, notation lint, tour coverage
 c4ish view plan.c4ish.json --tour         # local viewer, reloads on save
+c4ish export plan.c4ish.json --tour       # standalone interactive HTML (works offline over file://)
 c4ish tour plan.c4ish.json                # static review pages in ./tour/ (add --png for rasters)
 c4ish render plan.c4ish.json --all        # one SVG per view
 c4ish code plan.c4ish.json                # does every code reference resolve?

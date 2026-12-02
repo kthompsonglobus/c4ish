@@ -39,7 +39,13 @@ export function packageRoot(): string {
 	let dir = dirname(fileURLToPath(import.meta.url));
 	for (let i = 0; i < 6; i++) {
 		const pj = join(dir, 'package.json');
-		if (existsSync(pj) && JSON.parse(readFileSync(pj, 'utf8')).name === 'c4ish') return dir;
+		if (existsSync(pj)) {
+			try {
+				if ((JSON.parse(readFileSync(pj, 'utf8')) as { name?: unknown }).name === 'c4ish') return dir;
+			} catch {
+				/* ignore malformed ancestor package.json */
+			}
+		}
 		dir = dirname(dir);
 	}
 	throw new Error('cannot locate the c4ish package root');
@@ -51,11 +57,12 @@ export function viewerRoot(rebuild = false): string {
 	if (env) return resolve(env);
 	const root = packageRoot();
 	const build = join(root, 'build');
-	const has = existsSync(join(build, 'viewer', 'index.html'));
+	const has = existsSync(join(build, 'viewer', 'index.html')) && existsSync(join(build, 'standalone.html'));
 	if (has && !rebuild) return build;
 	if (!existsSync(join(root, 'vite.config.ts'))) throw new Error(`no viewer build at ${build} (set C4ISH_VIEWER_DIR)`);
-	console.error(has ? 'rebuilding the viewer…' : 'viewer not built yet — building it once (vite build)…');
+	console.error(has ? 'rebuilding the viewer…' : 'viewer not built yet — building it once…');
 	execFileSync('npx', ['vite', 'build'], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
+	execFileSync('npx', ['tsx', 'scripts/build-standalone.ts'], { cwd: root, stdio: ['ignore', 'ignore', 'inherit'] });
 	return build;
 }
 

@@ -12,5 +12,6 @@ export { default as FlowPlayer } from './FlowPlayer.svelte';
 export { default as LegendPanel } from './LegendPanel.svelte';
 export { default as Panel } from './Panel.svelte';
 export * from './state.js';
+export * from './standalone.js';
 export * from './sequence-player.js';
 export * from './sequence-timeline.js';

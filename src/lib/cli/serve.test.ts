@@ -8,6 +8,7 @@ describe('c4ish view server', () => {
 	const dir = mkdtempSync(join(tmpdir(), 'c4ish-view-'));
 	mkdirSync(join(dir, 'build', 'viewer'), { recursive: true });
 	writeFileSync(join(dir, 'build', 'viewer', 'index.html'), '<!doctype html><title>viewer</title>');
+	writeFileSync(join(dir, 'build', 'standalone.html'), '<!doctype html><title>__C4ISH_TITLE__</title><script type="application/json" id="c4ish-data">__C4ISH_DATA__</script>');
 	writeFileSync(join(dir, 'profile.json'), '{"extends":"default"}');
 	writeFileSync(join(dir, 'model.json'), JSON.stringify({ profile: './profile.json', tours: [{ id: 'review' }] }));
 	process.env.C4ISH_VIEWER_DIR = join(dir, 'build');
@@ -30,6 +31,7 @@ describe('c4ish view server', () => {
 		const origin = new URL(s.url).origin;
 		expect(s.url).toContain('#tour=review');
 		expect(await (await fetch(`${origin}/viewer/`)).text()).toContain('<title>viewer</title>');
+		expect(await (await fetch(`${origin}/standalone.html`)).text()).toContain('__C4ISH_DATA__');
 		expect((await (await fetch(`${origin}/__c4ish/model.json`)).json()).profile).toBe('./profile.json');
 		expect((await (await fetch(`${origin}/__c4ish/profile.json`)).json()).extends).toBe('default');
 		expect((await fetch(`${origin}/nope.js`)).status).toBe(404);

@@ -72,6 +72,8 @@ stdenv.mkDerivation (finalAttrs: {
     model=$PWD/examples/paged-reads/model.c4ish.json
     (cd "$TMPDIR" && $out/bin/c4ish validate "$model" && $out/bin/c4ish render "$model" --out "$TMPDIR/check.svg")
     test -s "$TMPDIR/check.svg"
+    (cd "$TMPDIR" && $out/bin/c4ish export "$model" --tour --out "$TMPDIR/check.html")
+    grep -q 'id="c4ish-data"' "$TMPDIR/check.html"
     $out/bin/c4ish --version | grep -q "^c4ish ${finalAttrs.version} "
     $out/bin/c4ish guide | grep -q '"schemaVersion"'
     $out/bin/c4ish schema profile | grep -q profileVersion

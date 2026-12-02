@@ -12,13 +12,16 @@ import { renderView } from '../render/page.js';
 import { renderSequence } from '../render/sequence.js';
 import { exportTour } from '../render/tour-export.js';
 import { tourCoverage } from '../model/tours.js';
+import type { ViewerInitialData } from '../viewer/standalone.js';
 import { packageRoot, serveViewer } from './serve.js';
+import { renderStandaloneHtml } from './standalone.js';
 
 const USAGE = `c4ish — reviewable architecture diagrams of a planned change
 
 Usage:
   c4ish validate <model.json> [--profile p.json] [--strict]
   c4ish render   <model.json> [--profile p.json] [--view id | --sequence id | --all] [--out file.svg] [--png] [--appendix]
+  c4ish export   <model.json> [--profile p.json] [--out file.html] [--view id | --sequence id | --flow id] [--tour [id]] [--step id] [--rebuild]
   c4ish tour     <model.json> [--profile p.json] [--tour id] [--out dir] [--png]
   c4ish view     <model.json> [--profile p.json] [--tour [id]] [--step id] [--port n] [--no-open] [--rebuild]
   c4ish code     <model.json> [--profile p.json] [--base commit] [--head commit] [--root dir] [--json]
@@ -34,6 +37,10 @@ validate  Schema + semantic checks + notation lint. Exit 1 on errors (or warning
 render    Writes SVG. --all renders every view to <out-dir or model dir>/<view>.svg and every
           sequence to seq-<id>.svg. --sequence renders one sequence diagram.
           --png also rasterises with ImageMagick (magick) when available.
+export    Writes one self-contained interactive HTML file with the model, profile and viewer
+          embedded (works offline over file://). --out defaults to <model dir>/<model>.html
+          (use --out - for stdout). Optional --view, --sequence, --flow, --tour and --step set
+          the initial state. Uses the prebuilt standalone viewer (build/standalone.html).
 tour      Writes one SVG per tour step plus index.html (offline slideshow) and tour.md into
           --out (default <model dir>/tour; one sub-directory per tour when there are several).
 view      Serves the offline viewer on localhost with this model (and profile) loaded, opens the
@@ -77,7 +84,7 @@ function parse(argv: string[]): Args {
 			const key = a.slice(2);
 			const next = argv[i + 1];
 			// --tour may stand alone (view: start the first tour)
-			const takes = ['profile', 'view', 'sequence', 'out', 'density', 'step', 'port', 'base', 'head', 'root', 'only'].includes(key) || (key === 'tour' && !next?.startsWith('--') && !/\.json$/i.test(next ?? ''));
+			const takes = ['profile', 'view', 'sequence', 'flow', 'out', 'density', 'step', 'port', 'base', 'head', 'root', 'only'].includes(key) || (key === 'tour' && !next?.startsWith('--') && !/\.json$/i.test(next ?? ''));
 			if (takes && next !== undefined) {
 				flags.set(key, next);
 				i++;
@@ -189,6 +196,7 @@ async function main(argv: string[]): Promise<number> {
 		return errors || (flags.has('strict') && warns) ? 1 : 0;
 	}
 	if (cmd === 'tour') return writeTours(file, result, flags);
+	if (cmd === 'export') return exportHtml(file, modelJson, profileJson, result, flags, errors);
 	if (cmd === 'code') return code(file, result, flags);
 	if (cmd === 'view') return view(file, flags, errors, warns);
 	if (cmd !== 'render') {
@@ -507,6 +515,92 @@ async function writeTours(file: string, result: ReturnType<typeof check>, flags:
 		console.error(`wrote ${resolve(dir, 'index.html')}, tour.md`);
 	}
 	return uncovered && flags.has('strict') ? 1 : 0;
+}
+
+function exportHtml(
+	file: string,
+	modelJson: ParsedJson,
+	profileJson: ParsedJson | undefined,
+	result: ReturnType<typeof check>,
+	flags: Map<string, string | true>,
+	errors: number
+): number {
+	if (!result.ok || !result.model || !result.profile) {
+		console.error(`${file}: not exported (${errors} error(s))`);
+		return 1;
+	}
+	const model = result.model;
+	const str = (k: string) => (typeof flags.get(k) === 'string' ? (flags.get(k) as string) : undefined);
+	const view = str('view');
+	const sequence = str('sequence');
+	const flow = str('flow');
+	const step = str('step');
+	const wantsTour = flags.has('tour') || !!step;
+	if (sequence && (view || flow || wantsTour)) {
+		console.error(`${file}: --sequence cannot be combined with --view, --flow or --tour/--step`);
+		return 1;
+	}
+	if (wantsTour && flow) {
+		console.error(`${file}: --tour/--step cannot be combined with --flow`);
+		return 1;
+	}
+	if (view && !model.views.some((v) => v.id === view)) {
+		console.error(`${file}: unknown view "${view}"`);
+		return 1;
+	}
+	if (sequence && !model.sequences?.some((s) => s.id === sequence)) {
+		console.error(`${file}: unknown sequence "${sequence}"`);
+		return 1;
+	}
+	if (flow && !model.sequences?.some((s) => s.id === flow)) {
+		console.error(`${file}: unknown flow "${flow}"`);
+		return 1;
+	}
+	let tour = str('tour');
+	if (tour) {
+		if (!model.tours?.some((t) => t.id === tour)) {
+			console.error(`${file}: unknown tour "${tour}"`);
+			return 1;
+		}
+	} else if (flags.has('tour') || step) {
+		tour = model.tours?.[0]?.id;
+		if (!tour) {
+			if (step) {
+				console.error(`${file}: model has no tours (for --step "${step}")`);
+				return 1;
+			}
+			console.error('warning: the model has no tours; exporting without one');
+		}
+	}
+	if (step && tour) {
+		const t = model.tours?.find((x) => x.id === tour);
+		if (!t?.steps.some((s) => s.id === step)) {
+			console.error(`${file}: unknown step "${step}" in tour "${tour}"`);
+			return 1;
+		}
+	}
+
+	const payload: ViewerInitialData = {
+		model: modelJson,
+		...(profileJson !== undefined ? { profile: profileJson } : {}),
+		name: basename(file),
+		...(view ? { view } : {}),
+		...(sequence ? { sequence } : {}),
+		...(flow ? { flow } : {}),
+		...(tour ? { tour } : {}),
+		...(tour && step ? { step } : {})
+	};
+	const html = renderStandaloneHtml(payload, { rebuild: flags.has('rebuild') });
+	const outFlag = flags.get('out');
+	if (outFlag === '-') {
+		process.stdout.write(html);
+		return 0;
+	}
+	const out = typeof outFlag === 'string' ? resolve(outFlag) : resolve(dirname(file), basename(file).replace(/\.json$/i, '') + '.html');
+	mkdirSync(dirname(out), { recursive: true });
+	writeFileSync(out, html, 'utf8');
+	console.error(`wrote ${out} (${(Buffer.byteLength(html) / 1024).toFixed(1)} KiB)`);
+	return 0;
 }
 
 /** Exit once what was printed is out: on a pipe, output still queued is lost by an immediate exit. */

@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite dev",
-    "build": "vite build && pnpm run package",
+    "build:viewer": "vite build && tsx scripts/build-standalone.ts",
+    "build": "pnpm run build:viewer && pnpm run package",
     "preview": "vite preview",
     "package": "svelte-kit sync && svelte-package && node scripts/copy-grammars.mjs && publint",
     "prepare": "svelte-kit sync || echo ''",
