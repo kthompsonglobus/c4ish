@@ -2,11 +2,11 @@
 
 The product change first, then the write and read paths, the proposals and the open risk.
 
-## 1. Requirements: review these first
+## 1. Requirements
 
 *View: Event contracts — services wire to exact versions* · viewer link: `#tour=review&step=requirements`
 
-The design is built on these requirements. Check them before the design: if one is wrong, everything built on it is wrong too. **1 is derived**: inferred by the author, not stated by whoever asked for the change. Confirm it.
+**1 is derived**: inferred by the author, not stated by whoever asked for the change. Confirm it.
 
 **Requirements**
 
@@ -22,7 +22,7 @@ The design is built on these requirements. Check them before the design: if one 
 
 - **R5** Migrating the admin CLI off its direct pin writes · *Out of scope*
 
-![Requirements: review these first](01-requirements.svg)
+![Requirements](01-requirements.svg)
 
 ## 2. What changes for the user
 

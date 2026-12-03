@@ -47,15 +47,12 @@ export function requirementLine(r: Requirement): string {
 /** The narration of the generated step, without the list itself. */
 export function requirementsIntro(reqs: Requirement[]): string {
 	const derived = reqs.filter(isDerived).length;
-	return (
-		'The design is built on these requirements. Check them before the design: if one is wrong, everything built on it is wrong too.' +
-		(derived ? ` **${derived} ${derived === 1 ? 'is' : 'are'} derived**: inferred by the author, not stated by whoever asked for the change. Confirm ${derived === 1 ? 'it' : 'them'}.` : '')
-	);
+	return derived ? `**${derived} ${derived === 1 ? 'is' : 'are'} derived**: inferred by the author, not stated by whoever asked for the change. Confirm ${derived === 1 ? 'it' : 'them'}.` : '';
 }
 
 /** The generated step's narration with the list, grouped by kind (markdown). */
 export function requirementsMarkdown(reqs: Requirement[]): string {
-	const parts = [requirementsIntro(reqs)];
+	const parts = [requirementsIntro(reqs)].filter(Boolean);
 	for (const g of groupRequirements(reqs)) parts.push(`**${g.label}**\n\n${g.items.map((r) => `- ${requirementLine(r)}`).join('\n')}`);
 	return parts.join('\n\n');
 }
@@ -67,8 +64,8 @@ export function requirementsMarkdown(reqs: Requirement[]): string {
 export function requirementsStep(model: Pick<Model, 'requirements' | 'views'>, tour: Tour): TourStep {
 	return {
 		id: REQUIREMENTS_STEP_ID,
-		title: 'Requirements: review these first',
-		body: requirementsIntro(model.requirements ?? []),
+		title: 'Requirements',
+		body: requirementsIntro(model.requirements ?? []) || undefined,
 		view: tour.steps[0]?.view ?? model.views[0]?.id ?? '',
 		dimOthers: false,
 		generated: 'requirements'

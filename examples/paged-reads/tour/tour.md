@@ -2,11 +2,11 @@
 
 What changes, the two read paths, the proposed patterns, then the risks.
 
-## 1. Requirements: review these first
+## 1. Requirements
 
 *View: Stock items — bounded pages, not a bulk collector* · viewer link: `#tour=review&step=requirements`
 
-The design is built on these requirements. Check them before the design: if one is wrong, everything built on it is wrong too. **2 are derived**: inferred by the author, not stated by whoever asked for the change. Confirm them.
+**2 are derived**: inferred by the author, not stated by whoever asked for the change. Confirm them.
 
 **Requirements**
 
@@ -26,7 +26,7 @@ The design is built on these requirements. Check them before the design: if one 
 
 - **R6** Dashboard counts may include rows of a newer version than the page shows · *Assumption* · *derived: confirm*
 
-![Requirements: review these first](01-requirements.svg)
+![Requirements](01-requirements.svg)
 
 ## 2. What changes
 

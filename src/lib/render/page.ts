@@ -192,7 +192,7 @@ export function renderAppendix(d: Diagram): string {
 			const r = scene.model.relationships?.find((x) => x.id === id);
 			return r ? (r.label ?? `${title(r.from)} → ${title(r.to)}`) : id;
 		};
-		lines.push('## Requirements', '', 'The basis of the design: review these first. If one is wrong, the design built on it is wrong too.', '');
+		lines.push('## Requirements', '');
 		for (const grp of groupRequirements(reqs)) {
 			lines.push(`### ${grp.label}`, '');
 			for (const r of grp.items) {
@@ -329,7 +329,7 @@ export function requirementsCard(reqs: Requirement[], width: number): { svg: str
 		svg:
 			rect(0, 0, width, height, { fill: '#fffdf7', stroke: '#fcd34d', 'stroke-width': 1 }) +
 			rect(0, 0, 4, height, { fill: REQ_ACCENT }) +
-			text(x0, 17, 'REQUIREMENTS · REVIEW THESE FIRST: THE DESIGN IS BUILT ON THEM', { size: 9.5, weight: 700, fill: REQ_ACCENT, letterSpacing: 0.12 }) +
+			text(x0, 17, 'REQUIREMENTS', { size: 9.5, weight: 700, fill: REQ_ACCENT, letterSpacing: 0.12 }) +
 			out.join(''),
 		height
 	};

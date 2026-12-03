@@ -159,7 +159,7 @@ describe('requirements: shown first', () => {
 	it('the static page draws them above the review focus, and the appendix lists them first', async () => {
 		const { model, profile } = resolved();
 		const res = await renderView(model, profile, { view: 'eng', appendix: true });
-		const reqY = res.svg.indexOf('REQUIREMENTS · REVIEW THESE FIRST');
+		const reqY = res.svg.indexOf('>REQUIREMENTS<');
 		expect(reqY).toBeGreaterThan(0);
 		expect(reqY).toBeLessThan(res.svg.indexOf('REVIEW FOCUS'));
 		expect(res.svg).toContain('DERIVED · CONFIRM');
@@ -177,9 +177,9 @@ describe('requirements: shown first', () => {
 		const { model, profile } = resolved();
 		const ex = await exportTour(model, profile, reviewTours(model)[0]);
 		expect(ex.steps.map((s) => s.file)).toEqual(['01-requirements.svg', '02-write.svg', '03-all.svg']);
-		expect(ex.steps[0].svg).toContain('REQUIREMENTS · REVIEW THESE FIRST');
-		expect(ex.steps[1].svg).not.toContain('REQUIREMENTS · REVIEW THESE FIRST');
-		expect(ex.markdown).toContain('## 1. Requirements: review these first');
+		expect(ex.steps[0].svg).toContain('>REQUIREMENTS<');
+		expect(ex.steps[1].svg).not.toContain('>REQUIREMENTS<');
+		expect(ex.markdown).toContain('## 1. Requirements\n');
 		expect(ex.markdown).toContain('- **R3** Deleting items · *Out of scope*');
 		expect(ex.markdown).toContain('Meets: **R1** Save items');
 		expect(ex.html).toContain('<li><strong>R1</strong> Save items · source: Owner</li>');
