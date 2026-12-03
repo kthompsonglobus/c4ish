@@ -21,7 +21,6 @@
 		<span class="count">{model.requirements?.length ?? 0}{#if derivedCount}, {derivedCount} derived{/if}</span>
 	</button>
 	{#if open}
-		<p class="why">The design is built on these. If one is wrong, so is what is built on it.</p>
 		{#each groups as grp (grp.kind)}
 			<h4>{grp.label}</h4>
 			<ul>
@@ -80,12 +79,6 @@
 		margin-left: auto;
 		font-size: 11px;
 		color: #64748b;
-	}
-	.why {
-		margin: 2px 0 6px;
-		color: #64748b;
-		font-style: italic;
-		font-size: 12px;
 	}
 	h4 {
 		margin: 8px 0 2px;
