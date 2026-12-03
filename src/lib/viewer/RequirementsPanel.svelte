@@ -17,7 +17,7 @@
 <section class="reqs" aria-label="Requirements">
 	<button class="head" onclick={() => (open = !open)} aria-expanded={open}>
 		<span aria-hidden="true">{open ? '▾' : '▸'}</span>
-		<h3>Requirements · review first</h3>
+		<h3>Requirements</h3>
 		<span class="count">{model.requirements?.length ?? 0}{#if derivedCount}, {derivedCount} derived{/if}</span>
 	</button>
 	{#if open}
